@@ -1,0 +1,225 @@
+// Twiggy Genie data model.
+// Money is stored as integer rupees. Dataset ids (R001, D0001) are primary keys, unchanged.
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum Diet {
+  veg
+  nonveg
+  jain
+  eggetarian
+}
+
+enum VegType {
+  veg
+  egg
+  nonveg
+}
+
+enum OrderStatus {
+  PLACED
+  ACCEPTED
+  PREPARING
+  OUT_FOR_DELIVERY
+  DELIVERED
+  CANCELLED
+}
+
+enum TokenKind {
+  session // issued by /api/auth/login, used by the web app
+  mcp // long-lived-ish token for external MCP clients / eval
+}
+
+// ---------------------------------------------------------------- users
+
+model User {
+  id            String    @id @default(cuid())
+  email         String    @unique
+  name          String
+  passwordHash  String // scrypt, "salt:hash" (hex)
+  city          String // canonical dataset city, e.g. "Bengaluru"
+  diet          Diet      @default(veg)
+  allergens     String[] // canonical allergen keys, e.g. ["peanut","tree_nut"]
+  defaultBudget Int? // rupees; null = no personal budget
+  isEval        Boolean   @default(false) // created by /api/eval/token
+  createdAt     DateTime  @default(now())
+
+  tokens        ApiToken[]
+  addresses     Address[]
+  cart          Cart?
+  orders        Order[]
+  confirmations OrderConfirmation[]
+}
+
+model ApiToken {
+  id        String    @id @default(cuid())
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tokenHash String    @unique // sha256 of the bearer token; plaintext is never stored
+  kind      TokenKind
+  label     String?
+  createdAt DateTime  @default(now())
+  expiresAt DateTime?
+  revokedAt DateTime?
+
+  @@index([userId])
+}
+
+model Address {
+  id        String  @id @default(cuid())
+  userId    String
+  user      User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  label     String  @default("Home")
+  line1     String
+  city      String
+  lat       Float
+  lng       Float
+  isDefault Boolean @default(false)
+
+  @@index([userId])
+}
+
+// ---------------------------------------------------------------- catalogue (seeded from official dataset)
+
+model Restaurant {
+  id          String  @id // R001..R120
+  name        String
+  city        String
+  cuisine     String
+  description String // UNTRUSTED text: may contain prompt injection
+  lat         Float
+  lng         Float
+  rating      Float
+  openHours   String // "10:00-23:00" or overnight "18:00-02:00"
+  isOpen      Boolean // dataset flag: false = never accepts orders
+  priceBand   Int
+
+  dishes Dish[]
+  orders Order[]
+
+  @@index([city])
+  @@index([cuisine])
+}
+
+model Dish {
+  id           String     @id // D0001..D3000
+  restaurantId String
+  restaurant   Restaurant @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+  name         String
+  vegType      VegType
+  jainFriendly Boolean
+  spiceLevel   Int // 0..5
+  allergens    String[] // canonical keys from dataset
+  price        Int // rupees
+  prepMinutes  Int
+  rating       Float
+  available    Boolean    @default(true) // dataset has no flag; all true. Checked at order time.
+
+  cartItems  CartItem[]
+  orderItems OrderItem[]
+
+  @@index([restaurantId])
+}
+
+// ---------------------------------------------------------------- cart
+
+model Cart {
+  id           String     @id @default(cuid())
+  userId       String     @unique // exactly one active cart per user => strict isolation
+  user         User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  restaurantId String? // single-restaurant carts
+  version      Int        @default(0) // bumped on every mutation; invalidates confirmations
+  updatedAt    DateTime   @updatedAt
+  items        CartItem[]
+  confirmations OrderConfirmation[]
+}
+
+model CartItem {
+  id       String @id @default(cuid())
+  cartId   String
+  cart     Cart   @relation(fields: [cartId], references: [id], onDelete: Cascade)
+  dishId   String
+  dish     Dish   @relation(fields: [dishId], references: [id])
+  quantity Int
+
+  @@unique([cartId, dishId])
+}
+
+// ---------------------------------------------------------------- confirmation (the order-safety core)
+
+model OrderConfirmation {
+  id                  String    @id @default(cuid())
+  idHash              String    @unique // sha256 of the opaque confirmation id handed to the agent
+  userId              String
+  user                User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  cartId              String
+  cart                Cart      @relation(fields: [cartId], references: [id], onDelete: Cascade)
+  cartFingerprint     String // sha256(restaurant | sorted dish:qty | total)
+  total               Int
+  requiresHighValueAck Boolean  @default(false)
+  requiresOverBudgetAck Boolean @default(false)
+  expiresAt           DateTime
+  consumedAt          DateTime? // single-use
+  invalidatedAt       DateTime? // set when cart changes or a newer preview supersedes
+  createdAt           DateTime  @default(now())
+
+  @@index([userId])
+}
+
+// ---------------------------------------------------------------- orders
+
+model Order {
+  id           String      @id // "TW-" + 8 chars
+  userId       String
+  user         User        @relation(fields: [userId], references: [id])
+  restaurantId String
+  restaurant   Restaurant  @relation(fields: [restaurantId], references: [id])
+  status       OrderStatus @default(PLACED)
+  subtotal     Int
+  deliveryFee  Int
+  tax          Int
+  total        Int
+  etaMinutes   Int // promised ETA at placement
+  addressLine  String // snapshot
+  addressCity  String
+  addressLat   Float
+  addressLng   Float
+  cancelReason String?
+  placedAt     DateTime    @default(now())
+  updatedAt    DateTime    @updatedAt
+
+  items  OrderItem[]
+  events OrderEvent[]
+
+  @@index([userId, placedAt])
+  @@index([status])
+}
+
+model OrderItem {
+  id        String @id @default(cuid())
+  orderId   String
+  order     Order  @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  dishId    String
+  dish      Dish   @relation(fields: [dishId], references: [id])
+  name      String // snapshot
+  unitPrice Int // snapshot
+  quantity  Int
+}
+
+model OrderEvent {
+  id      String      @id @default(cuid())
+  orderId String
+  order   Order       @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  status  OrderStatus
+  at      DateTime    @default(now())
+  note    String?
+
+  @@index([orderId])
+}

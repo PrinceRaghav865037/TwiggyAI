@@ -1,0 +1,18 @@
+{
+  "name": "twiggy-genie",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Twiggy Genie: AI food ordering agent over MCP",
+  "workspaces": ["apps/*", "packages/*"],
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "dev:api": "npm run dev -w @twiggy/api",
+    "dev:web": "npm run dev -w @twiggy/web",
+    "build": "npm run build -w @twiggy/shared && npm run build -w @twiggy/api",
+    "db:generate": "npm run db:generate -w @twiggy/api",
+    "db:migrate": "npm run db:migrate -w @twiggy/api",
+    "db:seed": "npm run db:seed -w @twiggy/api",
+    "test": "npm run test -w @twiggy/api",
+    "eval": "npm run eval -w @twiggy/api"
+  }
+}

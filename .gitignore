@@ -1,0 +1,12 @@
+node_modules/
+dist/
+.next/
+.env
+.env.*
+!.env.example
+*.log
+data/raw/
+apps/api/src/generated/
+eval-results/*.local.json
+.vercel
+.DS_Store
