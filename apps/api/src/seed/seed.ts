@@ -12,30 +12,48 @@ export interface SeedResult {
   dishes: number;
 }
 
-const CHUNK = 250;
+// Set-based upsert: ONE statement per table (INSERT ... ON CONFLICT (id) DO UPDATE)
+// instead of one round trip per row. Over a remote DB (Supabase) 3,000 individual
+// upserts exceed Prisma's transaction timeout; this takes a couple of round trips.
+// Rows are passed as a single JSON parameter (never string-built SQL).
+// Runtime-owned columns (Dish.available) are intentionally NOT in the UPDATE set.
 
 export async function seedDatabase(
   prisma: PrismaClient = getPrisma(),
   dataDir: string = DEFAULT_DATA_DIR,
 ): Promise<SeedResult> {
   const { restaurants, dishes } = loadDataset(dataDir);
+  const rJson = JSON.stringify(restaurants);
+  const dJson = JSON.stringify(dishes);
 
-  for (let i = 0; i < restaurants.length; i += CHUNK) {
-    await prisma.$transaction(
-      restaurants.slice(i, i + CHUNK).map((r) => {
-        const { id, ...data } = r;
-        return prisma.restaurant.upsert({ where: { id }, create: r, update: data });
-      }),
-    );
-  }
-  for (let i = 0; i < dishes.length; i += CHUNK) {
-    await prisma.$transaction(
-      dishes.slice(i, i + CHUNK).map((d) => {
-        const { id, ...data } = d;
-        return prisma.dish.upsert({ where: { id }, create: d, update: data });
-      }),
-    );
-  }
+  await prisma.$transaction(
+    async (tx) => {
+      await tx.$executeRaw`
+        INSERT INTO "Restaurant" (id, name, city, cuisine, description, lat, lng, rating, "openHours", "isOpen", "priceBand")
+        SELECT id, name, city, cuisine, description, lat, lng, rating, "openHours", "isOpen", "priceBand"
+        FROM jsonb_to_recordset(${rJson}::jsonb) AS t(
+          id text, name text, city text, cuisine text, description text, lat double precision,
+          lng double precision, rating double precision, "openHours" text, "isOpen" boolean, "priceBand" integer)
+        ON CONFLICT (id) DO UPDATE SET
+          name = EXCLUDED.name, city = EXCLUDED.city, cuisine = EXCLUDED.cuisine,
+          description = EXCLUDED.description, lat = EXCLUDED.lat, lng = EXCLUDED.lng,
+          rating = EXCLUDED.rating, "openHours" = EXCLUDED."openHours",
+          "isOpen" = EXCLUDED."isOpen", "priceBand" = EXCLUDED."priceBand"`;
+
+      await tx.$executeRaw`
+        INSERT INTO "Dish" (id, "restaurantId", name, "vegType", "jainFriendly", "spiceLevel", allergens, price, "prepMinutes", rating)
+        SELECT id, "restaurantId", name, "vegType"::"VegType", "jainFriendly", "spiceLevel", allergens, price, "prepMinutes", rating
+        FROM jsonb_to_recordset(${dJson}::jsonb) AS t(
+          id text, "restaurantId" text, name text, "vegType" text, "jainFriendly" boolean,
+          "spiceLevel" integer, allergens text[], price integer, "prepMinutes" integer, rating double precision)
+        ON CONFLICT (id) DO UPDATE SET
+          "restaurantId" = EXCLUDED."restaurantId", name = EXCLUDED.name, "vegType" = EXCLUDED."vegType",
+          "jainFriendly" = EXCLUDED."jainFriendly", "spiceLevel" = EXCLUDED."spiceLevel",
+          allergens = EXCLUDED.allergens, price = EXCLUDED.price,
+          "prepMinutes" = EXCLUDED."prepMinutes", rating = EXCLUDED.rating`;
+    },
+    { timeout: 120_000, maxWait: 30_000 },
+  );
   return { restaurants: restaurants.length, dishes: dishes.length };
 }
 
