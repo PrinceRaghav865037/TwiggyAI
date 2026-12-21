@@ -15,7 +15,7 @@ import { getPrisma } from "../db.js";
 import { AppError } from "../errors.js";
 import { cartFingerprint, randomSecret, sha256 } from "../domain/crypto.js";
 import { etaMinutes } from "../domain/eta.js";
-import { assessTotals, computeTotals, HIGH_VALUE_THRESHOLD } from "../domain/pricing.js";
+import { assessOut, assessTotals, computeTotals, HIGH_VALUE_THRESHOLD, totalsOut } from "../domain/pricing.js";
 import type { OrderStatus } from "../generated/prisma/client.js";
 import { parseOrThrow, type AuthUser } from "./auth.js";
 import { bumpCart, loadCart, validateCartItems, type CartProblem } from "./cart.js";
@@ -70,12 +70,12 @@ export async function previewOrder(user: AuthUser) {
       expires_in_seconds: config.confirmationTtlSeconds,
       restaurant: { id: r.id, name: r.name, city: r.city },
       items: items.map((i) => ({ dish_id: i.dishId, name: i.dish.name, unit_price: i.dish.price, quantity: i.quantity, line_total: i.dish.price * i.quantity })),
-      totals,
+      totals: totalsOut(totals),
       eta_minutes: eta,
       delivery_address: point.line1,
       requires_high_value_ack: assess.highValue,
       requires_over_budget_ack: assess.overBudget,
-      budget: assess,
+      budget: assessOut(assess),
       warnings,
       next_step: "Show this preview to the user and wait for their explicit confirmation before calling place_order with confirmation_id.",
     };

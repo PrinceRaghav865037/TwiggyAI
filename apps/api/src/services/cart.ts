@@ -9,7 +9,7 @@ import { getPrisma } from "../db.js";
 import { AppError } from "../errors.js";
 import { checkDish } from "../domain/eligibility.js";
 import { restaurantOpenState } from "../domain/hours.js";
-import { assessTotals, computeTotals } from "../domain/pricing.js";
+import { assessOut, assessTotals, computeTotals, totalsOut } from "../domain/pricing.js";
 import type { Prisma, PrismaClient } from "../generated/prisma/client.js";
 import { parseOrThrow, type AuthUser } from "./auth.js";
 
@@ -77,8 +77,8 @@ export async function viewCart(user: AuthUser, db: Db = getPrisma()) {
       prep_minutes: i.dish.prepMinutes,
     })),
     item_count: items.reduce((n, i) => n + i.quantity, 0),
-    totals,
-    budget: assessTotals(totals.total, user.defaultBudget),
+    totals: totalsOut(totals),
+    budget: assessOut(assessTotals(totals.total, user.defaultBudget)),
     // Empty cart is not a "problem" for viewing, only for ordering.
     problems: items.length === 0 ? [] : validateCartItems(user, restaurant, items),
   };

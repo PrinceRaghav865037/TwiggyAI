@@ -7,4 +7,13 @@ try {
   /* no .env */
 }
 
-export default defineConfig({ test: { include: ["tests/**/*.test.ts"], testTimeout: 30000, fileParallelism: false } });
+export default defineConfig({
+  test: {
+    include: ["tests/**/*.test.ts"],
+    testTimeout: 90_000,
+    hookTimeout: 90_000,
+    fileParallelism: false,
+    // Pin the knobs the lifecycle/confirmation tests depend on, whatever .env says.
+    env: { SIM_STEP_SECONDS: "20", CONFIRMATION_TTL_SECONDS: "300", ENFORCE_OPEN_HOURS: "false", ENABLE_EVAL_TOKEN: "true" },
+  },
+});

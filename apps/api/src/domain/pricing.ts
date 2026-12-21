@@ -33,3 +33,7 @@ export function assessTotals(total: number, budget: number | null | undefined): 
   const overBy = b !== null ? Math.max(0, total - b) : 0;
   return { budget: b, overBudget: overBy > 0, overBy, highValue: total > HIGH_VALUE_THRESHOLD };
 }
+
+// ---- API output shapes (snake_case, shared by REST and MCP) ----
+export const totalsOut = (t: Totals) => ({ subtotal: t.subtotal, delivery_fee: t.deliveryFee, tax: t.tax, total: t.total });
+export const assessOut = (a: Assessment) => ({ budget: a.budget, over_budget: a.overBudget, over_by: a.overBy, high_value: a.highValue });
