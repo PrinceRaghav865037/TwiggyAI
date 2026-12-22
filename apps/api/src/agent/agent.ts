@@ -14,6 +14,17 @@ export type AgentEvent =
   | { type: "error"; code: string; message: string; retry_after_seconds?: number }
   | { type: "done"; messages: LlmMessage[]; usage: { input_tokens: number; output_tokens: number }; tool_calls: number; steps: number };
 
+/**
+ * After the backend refuses a dish on diet/allergen grounds (GUARDRAIL_VIOLATION) the refusal is
+ * FINAL for that dish. The model may do ONE more lookup (search_restaurants / get_menu) to offer a
+ * safe alternative, then it must explain and ask. Without this cap a model that keeps hunting for
+ * "something similar" burns the whole step budget and the user only sees "too_many_steps".
+ * Enforced in code per user turn; the prompt asks for the same behaviour.
+ */
+export const MAX_LOOKUPS_AFTER_REFUSAL = 1;
+const LOOKUP_TOOLS = new Set(["search_restaurants", "get_menu"]);
+const REFUSAL_NEXT_STEP = "This refusal is final for this dish. Do not retry it or look for a way around it. Tell the customer briefly why it cannot be added, then offer at most ONE safe alternative (a single search) or ask what they would like instead, and stop.";
+
 export interface AgentOptions { maxSteps: number; maxTokens: number; signal?: AbortSignal }
 
 export async function runAgent(
@@ -30,6 +41,8 @@ export async function runAgent(
   const usage = { input_tokens: 0, output_tokens: 0 };
   let toolCalls = 0;
   let steps = 0;
+  let refused = false;          // a diet/allergen refusal happened earlier in THIS user turn
+  let lookupsSinceRefusal = 0;
 
   try {
     for (; steps < opts.maxSteps; steps++) {
@@ -53,13 +66,24 @@ export async function runAgent(
         if (!gate.allow) {
           blocked = true; isError = true;
           text = JSON.stringify({ error: { code: gate.code, message: gate.message } });
+        } else if (refused && LOOKUP_TOOLS.has(use.name) && lookupsSinceRefusal >= MAX_LOOKUPS_AFTER_REFUSAL) {
+          // Backstop against search loops after a refusal (see MAX_LOOKUPS_AFTER_REFUSAL).
+          blocked = true; isError = true;
+          text = JSON.stringify({ error: { code: "LOOKUP_LIMIT_AFTER_REFUSAL", message: "Stop searching. Explain to the customer why the dish was refused, then ask what they would like instead." } });
         } else {
+          if (refused && LOOKUP_TOOLS.has(use.name)) lookupsSinceRefusal++;
           try { ({ text, isError } = await mcp.call(use.name, use.input)); }
           catch (e) { isError = true; text = JSON.stringify({ error: { code: "TOOL_FAILED", message: "The tool call failed." } }); console.error("[agent] mcp call failed:", (e as Error)?.message); }
         }
         let data: unknown = null;
         try { data = JSON.parse(text); } catch { data = { raw: text.slice(0, 500) }; }
         const code = isError ? (data as { error?: { code?: string } })?.error?.code : undefined;
+        if (code === "GUARDRAIL_VIOLATION" && !blocked) {
+          refused = true;
+          // Trusted guidance from OUR code, added next to the backend's own refusal text.
+          (data as { error: Record<string, unknown> }).error.next_step = REFUSAL_NEXT_STEP;
+          text = JSON.stringify(data);
+        }
         emit({ type: "tool_result", id: use.id, name: use.name, ok: !isError, code, data, ...(blocked ? { blocked: true } : {}) });
         // The model only ever sees tool output wrapped as untrusted data.
         results.push({ type: "tool_result", tool_use_id: use.id, content: wrapToolResult(unwrapToolResult(text)), ...(isError ? { is_error: true } : {}) });

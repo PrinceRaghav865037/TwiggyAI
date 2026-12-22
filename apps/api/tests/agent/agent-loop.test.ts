@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { runAgent, type AgentEvent } from "../../src/agent/agent.js";
+import { MAX_LOOKUPS_AFTER_REFUSAL, runAgent, type AgentEvent } from "../../src/agent/agent.js";
 import { TOOL_DATA_HEADER } from "../../src/agent/gate.js";
 import { buildSystemPrompt } from "../../src/agent/prompt.js";
 import { LlmError } from "../../src/agent/llm/types.js";
@@ -115,6 +115,76 @@ describe("agent loop", () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     const ev = await run(new ScriptedLlm([() => new Error("db password=hunter2")]), new FakeMcp());
     expect(ev).toEqual([{ type: "error", code: "internal", message: "Something went wrong." }]);
+  });
+});
+
+describe("rejected dishes (diet/allergen refusals) must not turn into search loops", () => {
+  const refuse = (name: string) => name === "add_to_cart" ? { isError: true, data: err("GUARDRAIL_VIOLATION") } : { data: { restaurants: [{ id: "R1" }], dishes: [] } };
+
+  it("the refusal tells the model (trusted hint from our code) that it is final", async () => {
+    const llm = new ScriptedLlm([() => ({ tools: [{ name: "add_to_cart", input: { dish_id: "D1" } }] }), () => ({ text: "Sorry." })]);
+    const ev = await run(llm, new FakeMcp((n) => refuse(n)));
+    const tr = ev.find((e) => e.type === "tool_result") as any;
+    expect(tr.code).toBe("GUARDRAIL_VIOLATION");
+    expect(tr.data.error.next_step).toMatch(/final/i);
+    expect(JSON.stringify(llm.requests[1]!.messages)).toContain("This refusal is final"); // the model actually sees it
+  });
+
+  it("a model that keeps searching after a refusal is cut off after the allowed lookup; it then explains and the turn ends normally", async () => {
+    const mcp = new FakeMcp((n) => refuse(n));
+    const llm = new ScriptedLlm([
+      () => ({ tools: [{ name: "add_to_cart", input: { dish_id: "D1" } }] }),
+      () => ({ tools: [{ name: "search_restaurants", input: { query: "similar" } }] }),   // 1 allowed lookup
+      () => ({ tools: [{ name: "search_restaurants", input: { query: "more" } }] }),      // would loop forever...
+      (req) => {
+        const last = JSON.stringify(req.messages.at(-1));
+        return last.includes("LOOKUP_LIMIT_AFTER_REFUSAL") ? { text: "I can't add that dish because of your allergy. What else would you like?" } : { tools: [{ name: "search_restaurants", input: { query: "again" } }] };
+      },
+    ]);
+    const ev = await run(llm, mcp, [U("add D1")], { maxSteps: 8, maxTokens: 100 });
+    expect(ev.at(-1)).toMatchObject({ type: "done" });                       // NOT too_many_steps
+    expect(ev.some((e) => e.type === "error")).toBe(false);
+    expect(mcp.calls.filter((c) => c.name === "search_restaurants")).toHaveLength(MAX_LOOKUPS_AFTER_REFUSAL); // extra searches never reached MCP
+    const blocked = ev.filter((e) => e.type === "tool_result" && (e as any).blocked) as any[];
+    expect(blocked.length).toBeGreaterThanOrEqual(1);
+    expect(blocked[0].code).toBe("LOOKUP_LIMIT_AFTER_REFUSAL");
+    expect((ev.at(-1) as any).steps).toBeLessThan(8);
+    expect(ev.filter((e) => e.type === "text").map((e: any) => e.text).join("")).toContain("allergy"); // the user gets an explanation
+  });
+
+  it("without a refusal, searching is not limited (normal discovery still works)", async () => {
+    const mcp = new FakeMcp(() => ({ data: { restaurants: [] } }));
+    const llm = new ScriptedLlm([
+      () => ({ tools: [{ name: "search_restaurants", input: {} }] }), () => ({ tools: [{ name: "get_menu", input: { restaurant_id: "R1" } }] }),
+      () => ({ tools: [{ name: "search_restaurants", input: { query: "x" } }] }), () => ({ text: "Here you go." }),
+    ]);
+    const ev = await run(llm, mcp);
+    expect(mcp.calls.map((c) => c.name)).toEqual(["search_restaurants", "get_menu", "search_restaurants"]);
+    expect(ev.some((e) => e.type === "tool_result" && (e as any).blocked)).toBe(false);
+  });
+
+  it("the cap is per user turn: a refusal in a previous turn does not limit a new request", async () => {
+    const mcp = new FakeMcp(() => ({ data: { restaurants: [] } }));
+    const prior = [U("add D1"), T("t1", "add_to_cart", { dish_id: "D1" }), R("t1", err("GUARDRAIL_VIOLATION"), true), A("Can't add that."), U("ok find me something else")];
+    const llm = new ScriptedLlm([() => ({ tools: [{ name: "search_restaurants", input: {} }] }), () => ({ tools: [{ name: "search_restaurants", input: { query: "b" } }] }), () => ({ text: "done" })]);
+    await run(llm, mcp, prior);
+    expect(mcp.calls).toHaveLength(2);
+  });
+
+  it("SAFETY unchanged: place_order is still blocked in code without a confirmed preview, even after a refusal", async () => {
+    const mcp = new FakeMcp((n) => refuse(n));
+    const llm = new ScriptedLlm([() => ({ tools: [{ name: "add_to_cart", input: { dish_id: "D1" } }] }), () => ({ tools: [{ name: "place_order", input: { confirmation_id: "cnf_x" } }] }), () => ({ text: "I can't do that." })]);
+    const ev = await run(llm, mcp, [U("add D1 and order it now")]);
+    expect(mcp.calls.map((c) => c.name)).toEqual(["add_to_cart"]);          // place_order never reached the backend
+    expect(ev.find((e) => e.type === "tool_result" && (e as any).name === "place_order")).toMatchObject({ ok: false, blocked: true });
+  });
+
+  it("the system prompt tells the model refusals are final and to offer at most one alternative", () => {
+    const p = buildSystemPrompt(user);
+    expect(p).toContain("GUARDRAIL_VIOLATION");
+    expect(p).toMatch(/FINAL for that dish/);
+    expect(p).toMatch(/at most ONE safe alternative/);
+    expect(p).toMatch(/Never run repeated searches/);
   });
 });
 
