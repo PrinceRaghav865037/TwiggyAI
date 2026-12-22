@@ -50,7 +50,7 @@ npm run dev:api                    # http://localhost:4000  (REST /api, MCP /mcp
 | `SIM_STEP_SECONDS` | Seconds per order-lifecycle step (default 20; `0` disables) |
 | `ENABLE_EVAL_TOKEN` | `false` disables `POST /api/eval/token` |
 | `ENFORCE_OPEN_HOURS` | `true` also enforces `open_hours` (the dataset `is_open` flag is always enforced) |
-| `LLM_PROVIDER` | `freemodel` (default), `anthropic`, or an OpenAI-compatible one: `gemini`, `openrouter`, `openai`, `openai-compatible` |
+| `LLM_PROVIDER` | `freemodel` (default), `anthropic`, or an OpenAI-compatible one: `nvidia`, `gemini`, `openrouter`, `openai`, `openai-compatible` |
 | `LLM_BASE_URL` | `https://cc.freemodel.dev` |
 | `LLM_API_KEY` | **Secret.** Local `.env` only |
 | `LLM_MODEL` | Default `claude-sonnet-5-5` (IDs listed at `https://cc.freemodel.dev/v1/models`) |
@@ -126,7 +126,9 @@ Before streaming starts: `400` invalid body, `401` no/invalid token, `503` LLM n
 | `LLM_PROVIDER` | Wire format | Implementation | Verified |
 |---|---|---|---|
 | `freemodel` (default), `anthropic` | Anthropic Messages `/v1/messages` | official `@anthropic-ai/sdk` with custom `baseURL` | request shape, auth header and error mapping verified offline and against the live endpoint; **completion/streaming/tool calling NOT yet verified live** (see below) |
-| `gemini`, `openrouter`, `openai`, `openai-compatible` | OpenAI Chat Completions `/chat/completions` + SSE | `agent/llm/openai-compat.ts` (plain `fetch`) | offline only (stubbed `fetch`); never run against a real Gemini/OpenRouter key |
+| `nvidia`, `gemini`, `openrouter`, `openai`, `openai-compatible` | OpenAI Chat Completions `/chat/completions` + SSE | `agent/llm/openai-compat.ts` (plain `fetch`) | offline only (stubbed `fetch`); never run against a real Gemini/OpenRouter key |
+
+NVIDIA example (key must start with `nvapi-`; the factory refuses any other key so a stale key from another provider is never forwarded): `LLM_PROVIDER=nvidia`, `LLM_BASE_URL=https://integrate.api.nvidia.com/v1`, `LLM_MODEL=moonshotai/kimi-k3.1-pro` (the model ID is listed in NVIDIA's public `/v1/models`).
 
 Gemini example: `LLM_PROVIDER=gemini`, `LLM_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai`, `LLM_MODEL=gemini-2.0-flash`, `LLM_API_KEY=<your key>`.
 
@@ -134,7 +136,7 @@ Gemini example: `LLM_PROVIDER=gemini`, `LLM_BASE_URL=https://generativelanguage.
 
 1. Put your key in the **local** root `.env` (`LLM_API_KEY=...`); keep `LLM_PROVIDER=freemodel`, `LLM_BASE_URL=https://cc.freemodel.dev`.
 2. Verify that your key/model supports streaming **and tool calling** before relying on it:
-   `node scripts/llm-probe.mjs` (spends a few tokens; prints PASS/FAIL only).
+   `npx tsx scripts/llm-probe.mts` (spends a few tokens; prints PASS/FAIL only).
 3. Auth: we send the documented Anthropic header `x-api-key` (the SDK would otherwise send `Authorization: Bearer`). Live test: FreeModel accepted the key in both forms.
 4. **Account balance:** an account with no credit gets `HTTP 401 {"error":"Insufficient balance"}` for every model. The agent reports this as `quota_exceeded` ("no remaining credit or quota"), not as bad credentials.
 

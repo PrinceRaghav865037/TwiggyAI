@@ -77,5 +77,18 @@ describe("OpenAiCompatProvider.stream", () => {
 describe("provider factory extensibility", () => {
   const base = { apiKey: KEY, baseUrl: "https://x.test/v1", model: "m", timeoutMs: 1000, maxRetries: 0 };
   it.each(["gemini", "openrouter", "openai", "openai-compatible"])("%s -> OpenAI-compatible provider", (provider) => expect(createProvider({ ...base, provider })).toBeInstanceOf(OpenAiCompatProvider));
+  it("nvidia -> OpenAI-compatible provider, but only with an nvapi- key (never forwards another provider's key)", () => {
+    const nv = { ...base, provider: "nvidia", baseUrl: "https://integrate.api.nvidia.com/v1", model: "moonshotai/kimi-k3.1-pro" };
+    expect(createProvider({ ...nv, apiKey: "nvapi-abc123" })).toMatchObject({ name: "nvidia", model: "moonshotai/kimi-k3.1-pro" });
+    expect(createProvider({ ...nv, apiKey: "nvapi-abc123" })).toBeInstanceOf(OpenAiCompatProvider);
+    try { createProvider({ ...nv, apiKey: "some-freemodel-key-123" }); expect.unreachable(); }
+    catch (e: any) { expect(e.code).toBe("not_configured"); expect(e.message).not.toContain("some-freemodel-key-123"); }
+  });
+  it("sends the NVIDIA key as Bearer to https://integrate.api.nvidia.com/v1/chat/completions", async () => {
+    let seen: any;
+    const f = async (url: any, init: any) => { seen = { url: String(url), auth: new Headers(init.headers).get("authorization"), model: JSON.parse(init.body).model }; return sse([{ choices: [{ delta: { content: "ok" }, finish_reason: "stop" }] }]); };
+    await new OpenAiCompatProvider({ ...cfg, name: "nvidia", apiKey: "nvapi-k", baseUrl: "https://integrate.api.nvidia.com/v1", model: "moonshotai/kimi-k3.1-pro" }, f as any).stream(req, () => {});
+    expect(seen).toEqual({ url: "https://integrate.api.nvidia.com/v1/chat/completions", auth: "Bearer nvapi-k", model: "moonshotai/kimi-k3.1-pro" });
+  });
   it.each(["freemodel", "anthropic"])("%s -> Anthropic-format provider", (provider) => expect(createProvider({ ...base, provider }).constructor.name).toBe("AnthropicProvider"));
 });
