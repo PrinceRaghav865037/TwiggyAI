@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { getPrisma } from "../db.js";
+import { getPrisma, TX_OPTIONS } from "../db.js";
 import { AppError } from "../errors.js";
 import { CITY_CENTRES, type LatLng } from "../domain/eta.js";
 import { normalizeCity } from "../domain/normalize.js";
@@ -44,7 +44,7 @@ export async function addAddress(user: AuthUser, input: unknown) {
     return tx.address.create({
       data: { userId: user.id, label: d.label, line1: d.line1, city: d.city, lat: d.lat ?? centre.lat, lng: d.lng ?? centre.lng, isDefault: makeDefault },
     });
-  });
+  }, TX_OPTIONS);
 }
 
 export const listAddresses = (user: AuthUser) =>

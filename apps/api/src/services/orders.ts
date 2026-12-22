@@ -11,7 +11,7 @@
 import { randomBytes } from "node:crypto";
 import { z } from "zod";
 import { config } from "../config.js";
-import { getPrisma } from "../db.js";
+import { getPrisma, TX_OPTIONS } from "../db.js";
 import { AppError } from "../errors.js";
 import { cartFingerprint, randomSecret, sha256 } from "../domain/crypto.js";
 import { etaMinutes } from "../domain/eta.js";
@@ -79,7 +79,7 @@ export async function previewOrder(user: AuthUser) {
       warnings,
       next_step: "Show this preview to the user and wait for their explicit confirmation before calling place_order with confirmation_id.",
     };
-  });
+  }, TX_OPTIONS);
 }
 
 // ------------------------------------------------------------------ place
@@ -148,7 +148,7 @@ export async function placeOrder(user: AuthUser, raw: unknown) {
     await tx.cartItem.deleteMany({ where: { cartId: cart.id } });
     await tx.cart.update({ where: { id: cart.id }, data: { restaurantId: null, version: { increment: 1 } } });
     return { orderId: order.id };
-  });
+  }, TX_OPTIONS);
 
   if ("err" in result && result.err) throw result.err;
   return trackOrder(user, (result as { orderId: string }).orderId);

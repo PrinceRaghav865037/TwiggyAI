@@ -1,0 +1,43 @@
+import { z } from "zod";
+import { AppError } from "../errors.js";
+import type { LlmMessage } from "./llm/types.js";
+
+const Block = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("text"), text: z.string().max(8000) }),
+  z.object({ type: z.literal("tool_use"), id: z.string().max(100), name: z.string().max(60), input: z.record(z.string(), z.unknown()) }),
+  z.object({ type: z.literal("tool_result"), tool_use_id: z.string().max(100), content: z.string().max(60_000), is_error: z.boolean().optional() }),
+]);
+const Message = z.object({ role: z.enum(["user", "assistant"]), content: z.union([z.string().max(4000), z.array(Block).min(1).max(30)]) });
+export const ChatBody = z.object({ messages: z.array(Message).min(1).max(200) });
+
+const isPlainUser = (m: LlmMessage) =>
+  m.role === "user" && (typeof m.content === "string" || m.content.every((b) => b.type === "text"));
+
+/**
+ * Validate + trim the client-supplied transcript:
+ *  - must end with a plain user message (the new request)
+ *  - every tool_use must be answered by the next message's tool_result (providers reject orphans)
+ *  - trimmed from the FRONT to `max` messages, always starting at a plain user message
+ */
+export function prepareHistory(raw: unknown, max: number): LlmMessage[] {
+  const parsed = ChatBody.safeParse(raw);
+  if (!parsed.success) throw new AppError("INVALID_INPUT", "Invalid chat body: " + parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).slice(0, 3).join("; "));
+  let msgs = parsed.data.messages as LlmMessage[];
+  if (!isPlainUser(msgs[msgs.length - 1]!)) throw new AppError("INVALID_INPUT", "The last message must be a user text message");
+
+  for (let i = 0; i < msgs.length; i++) {
+    const m = msgs[i]!;
+    const uses = Array.isArray(m.content) && m.role === "assistant" ? m.content.filter((b) => b.type === "tool_use").map((b) => (b as { id: string }).id) : [];
+    if (!uses.length) continue;
+    const next = msgs[i + 1];
+    const results = new Set(next && next.role === "user" && Array.isArray(next.content) ? next.content.filter((b) => b.type === "tool_result").map((b) => (b as { tool_use_id: string }).tool_use_id) : []);
+    if (!uses.every((u) => results.has(u))) throw new AppError("INVALID_INPUT", "Malformed history: every tool_use needs a matching tool_result");
+  }
+
+  if (msgs.length > max) {
+    let start = msgs.length - max;
+    while (start < msgs.length - 1 && !isPlainUser(msgs[start]!)) start++; // never begin on an orphan tool_result
+    msgs = msgs.slice(start);
+  }
+  return msgs;
+}

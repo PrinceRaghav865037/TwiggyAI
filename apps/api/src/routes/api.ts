@@ -10,8 +10,9 @@ import * as catalogue from "../services/catalogue.js";
 import * as cart from "../services/cart.js";
 import * as orders from "../services/orders.js";
 import { coerceQuery, errorBody, me, rateLimit, requireAuth } from "../http/middleware.js";
+import { agentChat, type AgentDeps } from "./agent.js";
 
-export function apiRouter(): Router {
+export function apiRouter(agent: AgentDeps = {}): Router {
   const r = Router();
 
   // ---------------- public ----------------
@@ -52,6 +53,9 @@ export function apiRouter(): Router {
   r.get("/orders", async (req, res) => res.json({ orders: await orders.listOrders(me(req), { activeOnly: req.query.active === "true" }) }));
   r.get("/orders/:id", async (req, res) => res.json(await orders.trackOrder(me(req), String(req.params.id))));
   r.post("/orders/:id/cancel", async (req, res) => res.json(await orders.cancelOrder(me(req), String(req.params.id), req.body?.reason)));
+
+  // Genie agent (SSE). Rate limited: each call spends LLM budget.
+  r.post("/agent/chat", rateLimit(30, 60_000), agentChat(agent));
 
   r.use((_req, res) => res.status(404).json(errorBody(new AppError("NOT_FOUND", "Unknown API route"))));
   return r;

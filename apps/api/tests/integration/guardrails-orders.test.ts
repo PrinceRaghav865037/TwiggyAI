@@ -432,23 +432,25 @@ describe("order tracking, lifecycle simulator and cancellation", () => {
     } finally { await s.close(); }
   });
 
-  it("cancel works while ACCEPTED but is refused once PREPARING / OUT_FOR_DELIVERY / DELIVERED", async () => {
+  // One independent order per scenario (each is its own test: several orders in one test exceed the time limit on a remote DB).
+  it("cancel works while ACCEPTED", async () => {
     const a = await placed();
     try {
       await backdate(a.orderId, 1.2 * STEP());
-      expect((await a.s.call("cancel_order", { order_id: a.orderId })).data.status).toBe("CANCELLED"); // ACCEPTED -> cancellable
+      expect((await a.s.call("cancel_order", { order_id: a.orderId })).data.status).toBe("CANCELLED");
     } finally { await a.s.close(); }
-    for (const [steps, status] of [[2.2, "PREPARING"], [3.2, "OUT_FOR_DELIVERY"], [10, "DELIVERED"]] as const) {
-      const p = await placed();
-      try {
-        await backdate(p.orderId, steps * STEP());
-        const r = await p.s.call("cancel_order", { order_id: p.orderId });
-        expect(r.isError, status).toBe(true);
-        expect(r.data.code).toBe("ORDER_NOT_CANCELLABLE");
-        expect(r.data.details.status).toBe(status);
-        expect((await p.s.call("track_order", { order_id: p.orderId })).data.status).toBe(status); // unchanged
-      } finally { await p.s.close(); }
-    }
+  });
+
+  it.each([[2.2, "PREPARING"], [3.2, "OUT_FOR_DELIVERY"], [10, "DELIVERED"]] as const)("cancel is refused once the order is past ACCEPTED (%s steps => %s)", async (steps, status) => {
+    const p = await placed();
+    try {
+      await backdate(p.orderId, steps * STEP());
+      const r = await p.s.call("cancel_order", { order_id: p.orderId });
+      expect(r.isError, status).toBe(true);
+      expect(r.data.code).toBe("ORDER_NOT_CANCELLABLE");
+      expect(r.data.details.status).toBe(status);
+      expect((await p.s.call("track_order", { order_id: p.orderId })).data.status).toBe(status); // unchanged
+    } finally { await p.s.close(); }
   });
 
   it("REST: full flow cart -> preview -> place -> list -> track -> cancel", async () => {

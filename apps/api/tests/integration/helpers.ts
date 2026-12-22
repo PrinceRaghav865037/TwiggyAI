@@ -6,6 +6,7 @@ import type { AddressInfo } from "node:net";
 import type { Server } from "node:http";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import type { LlmProvider } from "../../src/agent/llm/types.js";
 import { createApp } from "../../src/app.js";
 import { getPrisma } from "../../src/db.js";
 import type { Prisma } from "../../src/generated/prisma/client.js";
@@ -13,11 +14,14 @@ import type { Prisma } from "../../src/generated/prisma/client.js";
 export const prisma = () => getPrisma();
 
 export interface TestServer { url: string; close(): Promise<void> }
-export async function startServer(): Promise<TestServer> {
-  const app = createApp();
+export async function startServer(opts: { llm?: LlmProvider } = {}): Promise<TestServer> {
+  const holder = { url: "" };
+  // The agent's loopback MCP url points at THIS ephemeral server (known only after listen()).
+  const app = createApp({ agent: { llm: opts.llm, mcpUrl: () => holder.url } });
   const server: Server = await new Promise((resolve) => { const s = app.listen(0, "127.0.0.1", () => resolve(s)); });
   const { port } = server.address() as AddressInfo;
-  return { url: `http://127.0.0.1:${port}`, close: () => new Promise((r) => server.close(() => r())) };
+  holder.url = `http://127.0.0.1:${port}`;
+  return { url: holder.url, close: () => new Promise((r) => server.close(() => r())) };
 }
 
 export async function api(base: string, path: string, opts: { method?: string; token?: string; body?: unknown } = {}) {

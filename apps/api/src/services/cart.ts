@@ -5,7 +5,7 @@
 
 import { z } from "zod";
 import { config } from "../config.js";
-import { getPrisma } from "../db.js";
+import { getPrisma, TX_OPTIONS } from "../db.js";
 import { AppError } from "../errors.js";
 import { checkDish } from "../domain/eligibility.js";
 import { restaurantOpenState } from "../domain/hours.js";
@@ -147,7 +147,7 @@ export async function addToCart(user: AuthUser, raw: unknown) {
     await tx.cart.update({ where: { id: cart.id }, data: { restaurantId: dish.restaurantId } });
     await bumpCart(tx, user.id);
     return viewCart(user, tx);
-  });
+  }, TX_OPTIONS);
 }
 
 export async function removeFromCart(user: AuthUser, dishId: string) {
@@ -162,5 +162,5 @@ export async function clearCart(user: AuthUser) {
     await tx.cart.update({ where: { id: cart.id }, data: { restaurantId: null } });
     await bumpCart(tx, user.id);
     return viewCart(user, tx);
-  });
+  }, TX_OPTIONS);
 }
