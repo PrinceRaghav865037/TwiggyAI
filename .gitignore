@@ -13,3 +13,7 @@ eval-results/*.local.json
 
 *.tsbuildinfo
 next-env.d.ts
+
+playwright-report/
+test-results/
+apps/web/AGENTS.md
