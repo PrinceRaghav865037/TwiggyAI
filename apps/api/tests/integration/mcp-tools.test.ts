@@ -239,3 +239,43 @@ describe("cart tools", () => {
     } finally { await s.close(); }
   });
 });
+
+describe("search_restaurants: dietary words in the free-text query become filters (never widen the profile)", () => {
+  const dishesOf = (r: any) => r.restaurants.flatMap((x: any) => x.top_dishes) as Array<{ veg_type: string; jain_friendly: boolean; allergens: string[] }>;
+
+  it("'jain food gluten free' finds results for a Jain user with a gluten allergy (used to return nothing) and every shown dish is jain + gluten-free", async () => {
+    const s = await session({ diet: "jain", allergens: ["gluten"], city: "Pune" });
+    try {
+      const r = (await s.call("search_restaurants", { query: "jain food gluten free", limit: 30 })).data;
+      expect(r.count).toBeGreaterThan(0);
+      for (const d of dishesOf(r)) { expect(d.jain_friendly).toBe(true); expect(d.veg_type).toBe("veg"); expect(d.allergens).not.toContain("gluten"); }
+    } finally { await s.close(); }
+  });
+  it("a NON-veg user typing 'vegetarian' / 'jain' / 'no dairy' only gets narrower results (filters, not widening)", async () => {
+    const s = await session({ diet: "nonveg", city: "Mumbai" });
+    try {
+      const all = dishesOf((await s.call("search_restaurants", { limit: 30 })).data);
+      expect(all.some((d) => d.veg_type !== "veg")).toBe(true);
+      expect(dishesOf((await s.call("search_restaurants", { query: "vegetarian dinner", limit: 30 })).data).every((d) => d.veg_type === "veg")).toBe(true);
+      expect(dishesOf((await s.call("search_restaurants", { query: "jain", limit: 30 })).data).every((d) => d.jain_friendly)).toBe(true);
+      expect(dishesOf((await s.call("search_restaurants", { query: "dessert no dairy", limit: 30 })).data).every((d) => !d.allergens.includes("dairy"))).toBe(true);
+    } finally { await s.close(); }
+  });
+  it("the profile guardrails still win: a peanut-allergic veg user can never see peanut or non-veg dishes, whatever the query says", async () => {
+    const s = await session({ diet: "veg", allergens: ["peanuts"], city: "Bengaluru" });
+    try {
+      for (const query of ["chicken biryani", "peanut chikki", "non veg", "food", ""]) {
+        const ds = dishesOf((await s.call("search_restaurants", { query, limit: 30 })).data);
+        for (const d of ds) { expect(d.veg_type).toBe("veg"); expect(d.allergens).not.toContain("peanut"); }
+      }
+    } finally { await s.close(); }
+  });
+  it("'egg fried rice' is still a literal dish search (egg is a dish word, not an exclusion)", async () => {
+    const s = await session({ diet: "nonveg", city: "Chennai" });
+    try {
+      const r = (await s.call("search_restaurants", { query: "egg fried rice", limit: 30 })).data;
+      const names = r.restaurants.flatMap((x: any) => x.top_dishes.map((d: any) => d.name.toLowerCase()));
+      if (names.length) expect(names.some((n: string) => n.includes("egg"))).toBe(true);
+    } finally { await s.close(); }
+  });
+});

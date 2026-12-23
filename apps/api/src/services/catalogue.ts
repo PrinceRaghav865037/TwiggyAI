@@ -9,6 +9,7 @@ import { checkDish } from "../domain/eligibility.js";
 import { etaMinutes, travelMinutes } from "../domain/eta.js";
 import { restaurantOpenState } from "../domain/hours.js";
 import { normalizeCity } from "../domain/normalize.js";
+import { parseSearchQuery } from "../domain/query.js";
 import { sanitizeUntrustedText } from "../domain/untrusted.js";
 import { parseOrThrow, type AuthUser } from "./auth.js";
 import { deliveryPointFor } from "./profile.js";
@@ -46,7 +47,9 @@ export async function searchRestaurants(user: AuthUser, raw: unknown) {
   const city = f.city ? normalizeCity(f.city) : user.city;
   if (!city) throw new AppError("INVALID_INPUT", `Unknown city "${f.city}"`);
   const cuisine = f.cuisine?.toLowerCase();
-  const tokens = (f.query ?? "").toLowerCase().split(/\s+/).filter(Boolean);
+  // Dietary words in the free-text query become filters (see domain/query.ts); they only narrow results.
+  const pq = parseSearchQuery(f.query);
+  const tokens = pq.terms;
   const now = new Date();
 
   const rows = await getPrisma().restaurant.findMany({
@@ -66,7 +69,9 @@ export async function searchRestaurants(user: AuthUser, raw: unknown) {
     const matches = r.dishes.filter((d) => {
       if (!d.available) return false;
       if (!checkDish(d, user).ok) return false; // diet + allergen guardrail
-      if (f.veg_only && d.vegType !== "veg") return false;
+      if ((f.veg_only || pq.vegOnly) && d.vegType !== "veg") return false;
+      if (pq.requireJain && !d.jainFriendly) return false;
+      if (pq.excludeAllergens.some((a) => d.allergens.includes(a))) return false;
       if (f.max_price !== undefined && d.price > f.max_price) return false;
       if (f.min_spice !== undefined && d.spiceLevel < f.min_spice) return false;
       if (f.max_spice !== undefined && d.spiceLevel > f.max_spice) return false;
