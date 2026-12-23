@@ -10,3 +10,6 @@ apps/api/src/generated/
 eval-results/*.local.json
 .vercel
 .DS_Store
+
+*.tsbuildinfo
+next-env.d.ts
