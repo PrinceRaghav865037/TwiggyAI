@@ -37,3 +37,14 @@ export function assessTotals(total: number, budget: number | null | undefined): 
 // ---- API output shapes (snake_case, shared by REST and MCP) ----
 export const totalsOut = (t: Totals) => ({ subtotal: t.subtotal, delivery_fee: t.deliveryFee, tax: t.tax, total: t.total });
 export const assessOut = (a: Assessment) => ({ budget: a.budget, over_budget: a.overBudget, over_by: a.overBy, high_value: a.highValue });
+
+/**
+ * The largest item subtotal whose GRAND total (items + delivery fee + GST) is still <= `limit`.
+ * Used to tell the agent a concrete per-order price ceiling instead of letting it guess.
+ */
+export function maxItemPrice(limit: number): number {
+  let s = Math.max(0, Math.floor((limit - DELIVERY_FEE) / (1 + GST_PERCENT / 100)));
+  while (s > 0 && computeTotals(s).total > limit) s--;
+  while (computeTotals(s + 1).total <= limit) s++;
+  return s;
+}

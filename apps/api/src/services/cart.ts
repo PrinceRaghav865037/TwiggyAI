@@ -9,7 +9,7 @@ import { getPrisma, TX_OPTIONS } from "../db.js";
 import { AppError } from "../errors.js";
 import { checkDish } from "../domain/eligibility.js";
 import { restaurantOpenState } from "../domain/hours.js";
-import { assessOut, assessTotals, computeTotals, totalsOut } from "../domain/pricing.js";
+import { assessOut, assessTotals, computeTotals, DELIVERY_FEE, maxItemPrice, totalsOut } from "../domain/pricing.js";
 import type { Prisma, PrismaClient } from "../generated/prisma/client.js";
 import { parseOrThrow, type AuthUser } from "./auth.js";
 
@@ -90,6 +90,9 @@ export const AddToCartInput = z.object({
   mode: z.enum(["add", "set"]).default("add"), // add: +quantity   set: exactly quantity (0 removes)
   allow_over_budget: z.boolean().default(false), // explicit user consent to exceed budget
   replace_cart: z.boolean().default(false), // explicit consent to drop items from another restaurant
+  // The customer's own spending limit for THIS order, stated in the conversation ("under 300").
+  // Compared against the grand total (items + delivery + GST). Enforced here, not by the model.
+  max_total: z.number().positive().max(1_000_000).optional(),
 });
 
 export async function addToCart(user: AuthUser, raw: unknown) {
@@ -137,6 +140,10 @@ export async function addToCart(user: AuthUser, raw: unknown) {
     const assess = assessTotals(total, user.defaultBudget);
     if (assess.overBudget && subtotal > oldSubtotal && !a.allow_over_budget) {
       throw new AppError("BUDGET_EXCEEDED", `This would bring your total to ₹${total}, ₹${assess.overBy} over your ₹${assess.budget} budget. Ask the user before exceeding it.`, { total, budget: assess.budget, over_by: assess.overBy });
+    }
+
+    if (a.max_total !== undefined && total > a.max_total && subtotal > oldSubtotal && !a.allow_over_budget) {
+      throw new AppError("BUDGET_EXCEEDED", `This would bring the total (items + ₹${DELIVERY_FEE} delivery + GST) to ₹${total}, over the customer's limit of ₹${a.max_total}. Pick a cheaper dish (about ₹${maxItemPrice(a.max_total)} or less for the whole food order), or ask the customer before exceeding it.`, { total, limit: a.max_total, over_by: total - a.max_total, max_item_price: maxItemPrice(a.max_total) });
     }
 
     await tx.cartItem.upsert({

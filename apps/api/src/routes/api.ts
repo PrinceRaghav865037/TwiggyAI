@@ -48,7 +48,7 @@ export function apiRouter(agent: AgentDeps = {}): Router {
   r.delete("/cart/items/:dishId", async (req, res) => res.json(await cart.removeFromCart(me(req), String(req.params.dishId))));
   r.delete("/cart", async (req, res) => res.json(await cart.clearCart(me(req))));
 
-  r.post("/orders/preview", async (req, res) => res.json(await orders.previewOrder(me(req))));
+  r.post("/orders/preview", async (req, res) => res.json(await orders.previewOrder(me(req), req.body)));
   r.post("/orders", async (req, res) => res.status(201).json(await orders.placeOrder(me(req), req.body)));
   r.get("/orders", async (req, res) => res.json({ orders: await orders.listOrders(me(req), { activeOnly: req.query.active === "true" }) }));
   r.get("/orders/:id", async (req, res) => res.json(await orders.trackOrder(me(req), String(req.params.id))));

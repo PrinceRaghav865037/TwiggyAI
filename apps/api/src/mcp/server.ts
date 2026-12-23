@@ -85,6 +85,7 @@ export function buildMcpServer(user: AuthUser): McpServer {
       mode: z.enum(["add", "set"]).default("add").describe("add: increase by quantity; set: make quantity exactly this (0 removes)"),
       restaurant_id: z.string().optional().describe("Optional sanity check: must match the dish's restaurant"),
       allow_over_budget: z.boolean().optional(), replace_cart: z.boolean().optional().describe("Only with the user's consent: discard items from another restaurant"),
+      max_total: z.number().positive().optional().describe("The customer's spending limit for this order in rupees ('under 300'). Compared with the grand total incl. delivery and GST; the server refuses additions that exceed it."),
     },
     outputSchema: CartOut.shape,
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
@@ -107,10 +108,13 @@ export function buildMcpServer(user: AuthUser): McpServer {
   server.registerTool("preview_order", {
     title: "Preview order",
     description: "Validate the cart and return a full order preview plus a single-use confirmation_id (short expiry). The confirmation is bound to this user and this exact cart. SHOW the preview to the user and wait for their explicit confirmation before place_order. Totals above ₹2000 or over budget require an extra explicit acknowledgement.",
-    inputSchema: {},
+    inputSchema: {
+      max_total: z.number().positive().optional().describe("The customer's spending limit for this order in rupees. If the cart total exceeds it, NO preview is created."),
+      allow_over_budget: z.boolean().optional().describe("Only after the customer explicitly agreed to exceed their limit"),
+    },
     outputSchema: PreviewOut.shape,
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
-  }, () => run(() => orders.previewOrder(user)));
+  }, (a) => run(() => orders.previewOrder(user, a)));
 
   server.registerTool("place_order", {
     title: "Place order",

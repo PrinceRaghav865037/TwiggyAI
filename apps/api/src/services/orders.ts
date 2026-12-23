@@ -15,7 +15,7 @@ import { getPrisma, TX_OPTIONS } from "../db.js";
 import { AppError } from "../errors.js";
 import { cartFingerprint, randomSecret, sha256 } from "../domain/crypto.js";
 import { etaMinutes } from "../domain/eta.js";
-import { assessOut, assessTotals, computeTotals, HIGH_VALUE_THRESHOLD, totalsOut } from "../domain/pricing.js";
+import { assessOut, assessTotals, computeTotals, HIGH_VALUE_THRESHOLD, maxItemPrice, totalsOut } from "../domain/pricing.js";
 import type { OrderStatus } from "../generated/prisma/client.js";
 import { parseOrThrow, type AuthUser } from "./auth.js";
 import { bumpCart, loadCart, validateCartItems, type CartProblem } from "./cart.js";
@@ -34,7 +34,14 @@ function problemError(problems: CartProblem[]): AppError {
 
 // ------------------------------------------------------------------ preview
 
-export async function previewOrder(user: AuthUser) {
+export const PreviewInput = z.object({
+  // The customer's own limit for this order (grand total). A cart above it gets NO confirmation id.
+  max_total: z.number().positive().max(1_000_000).optional(),
+  allow_over_budget: z.boolean().default(false), // only after the customer agreed to exceed their limit
+});
+
+export async function previewOrder(user: AuthUser, raw: unknown = {}) {
+  const input = parseOrThrow(PreviewInput, raw ?? {});
   const prisma = getPrisma();
   return prisma.$transaction(async (tx) => {
     const { cart, items, restaurant } = await loadCart(tx, user);
@@ -43,6 +50,9 @@ export async function previewOrder(user: AuthUser) {
     const r = restaurant!;
 
     const totals = computeTotals(items.reduce((s, i) => s + i.dish.price * i.quantity, 0));
+    if (input.max_total !== undefined && totals.total > input.max_total && !input.allow_over_budget) {
+      throw new AppError("BUDGET_EXCEEDED", `The order total is ₹${totals.total} (items + delivery + GST), over the customer's limit of ₹${input.max_total}. Swap to cheaper dishes (about ₹${maxItemPrice(input.max_total)} of food or less), or ask the customer before exceeding it. No preview was created.`, { total: totals.total, limit: input.max_total, over_by: totals.total - input.max_total, max_item_price: maxItemPrice(input.max_total) });
+    }
     const assess = assessTotals(totals.total, user.defaultBudget);
     const point = await deliveryPointFor(user, r.city);
     const eta = etaMinutes(items.map((i) => i.dish.prepMinutes), r, point);
