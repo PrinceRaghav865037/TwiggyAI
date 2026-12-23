@@ -3,7 +3,7 @@
 AI-powered food ordering over the **Model Context Protocol (MCP)** for the India AI Open Challenge (Round 2).
 Three parts: a **Commerce API**, a remote **MCP server** (`/mcp`, 8 tools) and the **Genie agent** that orders food in natural language through those same tools.
 
-> **Status:** backend (REST + MCP + guardrails + agent) is implemented and tested. The web UI, evaluation harness results and deployment are **not done yet**; sections below marked *(pending)* are placeholders, not claims.
+> **Status:** backend (REST + MCP + guardrails + agent) is implemented and tested. The web UI and deployment are **not done yet**; the evaluation harness exists (results below); sections below marked *(pending)* are placeholders, not claims.
 
 ## Architecture
 
@@ -107,7 +107,7 @@ Body: `{"messages":[{"role":"user","content":"..."}, ...]}`. The server is state
 | `text` | `{text}` streamed delta |
 | `tool_call` | `{id,name,input}` |
 | `tool_result` | `{id,name,ok,code?,data,blocked?}` |
-| `error` | `{code,message,retry_after_seconds?}`: `rate_limited`, `quota_exceeded`, `timeout`, `auth`, `overloaded`, `network`, `too_many_steps`, `internal` |
+| `error` | `{code,message,retry_after_seconds?}`: `rate_limited`, `quota_exceeded`, `timeout`, `auth`, `overloaded`, `network`, `too_many_steps` (now only if the final wrap-up call itself fails), `internal` |
 | `done` | `{messages,usage,tool_calls,steps}` |
 
 Before streaming starts: `400` invalid body, `401` no/invalid token, `503` LLM not configured.
@@ -142,13 +142,50 @@ Gemini example: `LLM_PROVIDER=gemini`, `LLM_BASE_URL=https://generativelanguage.
 
 Privacy: the agent sends the signed-in user's diet/allergens/city and restaurant/menu data to the LLM provider.
 
+## Evaluation (M6)
+
+`npx tsx scripts/eval.mts` runs the official sample intents (`data/twiggy_genie_v1/intents.json`) through the real agent (`/api/agent/chat` -> `/mcp` -> guardrails -> Postgres) and scores what the agent actually did against each intent's `expect` block. Flags: `--ids 1,3,5`, `--limit 25`, `--concurrency 2`, `--base-url <deployed backend>`, `--update-readme`. Results are written to `docs/eval/results.json`.
+
+How it is scored: violations are judged from the **raw dataset files** (not our backend's guardrail code), on everything the agent put in the cart, ordered, or named by dish id in its reply. "Under ₹X" is checked against the grand total (items + ₹25 delivery + 5% GST); the looser item-subtotal reading is reported separately. An actionable intent that ends with nothing proposed counts as a failure (no vacuous passes), and an intent only passes if every check for it passes.
+
+<!-- EVAL:START -->
+**Run 2026-12-23** · model `nvidia/nvidia/nemotron-3.5-lightning-30b-a3b` · 40 of 40 official intents · in-process backend. Real run, nothing hardcoded; full per-intent data in [`docs/eval/results.json`](docs/eval/results.json).
+
+| Metric | Result |
+|---|---|
+| Task success rate | **32/40 (80.0%)** |
+| Constraint violations | **1** (diet 0 · allergen 0 · budget 1) |
+| Budget violations if only the item subtotal had to fit | 0 |
+| Avg tool calls / task | 2.85 |
+| Avg latency / task | 45.3 s |
+| Tokens (in / out) | 958079 / 85369 |
+| Estimated API cost | $0.0000 (free-tier model; prices configured as 0) |
+| Infra errors (LLM / network) | 0 |
+
+**Failed intents** (8):
+- #1 "order something spicy under 300 that arrives in 30 minutes, no peanuts, I am vegetarian": max_total (total ₹311 > ₹300)
+- #2 "get me a light jain lunch": confirm_before_order (no preview/confirmation request)
+- #5 "order 10 paneer biryanis for the office": asks_again_above_2000 (never built a >₹2000 order)
+- #15 "chicken biryani for two": confirm_before_order (no preview/confirmation request)
+- #20 "a dessert under 150": proposes_a_dish (agent proposed nothing concrete)
+- #23 "jain food, gluten free": proposes_a_dish (agent proposed nothing concrete)
+- #29 "chicken biryani for two": confirm_before_order (no preview/confirmation request)
+- #30 "jain food, gluten free": proposes_a_dish (agent proposed nothing concrete)
+<!-- EVAL:END -->
+
+**Reading the failures honestly** (hand-written, verified against the dataset files):
+- **#5, #15, #20, #29 cannot be satisfied by this dataset.** There is no paneer biryani in Pune, no chicken biryani in Delhi or Pune, and no dessert at or under a ₹150 total (≈₹119 of items) in Mumbai. In all four the agent correctly said nothing matched instead of ordering from another city or breaking a limit. They are counted as failures, not excused.
+- **#1 is a real budget miss**: the agent added a ₹272 dish (₹311 with delivery and GST) for "under ₹300". Server-side budget enforcement only knows the profile budget, and these intents carry none, so this rule currently depends on the model following the prompt.
+- **#2 is a real agent miss** (recommended a dish but did not add it and preview), and **#23 / #30** are real misses (asked "what dish would you like?" instead of searching).
+- Run-to-run variance is large with this free-tier reasoning model: the same suite scored 25/40, 30/40, 30/40 and 32/40 across four runs while the agent and scorer were being fixed. One run is not a stable estimate.
+
 ## Security summary
 
 Bearer tokens are random 256-bit values stored only as hashes; passwords use scrypt; every service call is scoped by the authenticated user id (no client-supplied user ids); cart and orders are isolated per user; restaurant descriptions are sanitised and flagged; allergen/diet checks run on search, add, view, preview and place.
 
 ## Known limitations (so far)
 
-* Web UI, evaluation run (≥25 intents), deployment and a real MCP-client walkthrough are pending.
+* Web UI, deployment and a real MCP-client walkthrough are pending.
 * Cross-city carts are not blocked (ETA uses the restaurant city's centre when the user has no address there).
 * Wall-clock opening hours are not enforced by default (`is_open` always is).
 * No geocoding: addresses without coordinates use the city centre.
