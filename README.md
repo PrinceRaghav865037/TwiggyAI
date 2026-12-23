@@ -1,152 +1,326 @@
 # Twiggy Genie
 
-AI-powered food ordering over the **Model Context Protocol (MCP)** for the India AI Open Challenge (Round 2).
-Three parts: a **Commerce API**, a remote **MCP server** (`/mcp`, 8 tools) and the **Genie agent** that orders food in natural language through those same tools.
+AI-powered food ordering over the **Model Context Protocol (MCP)**, built for the India AI Open Challenge (Round 2).
 
-> **Status:** backend (REST + MCP + guardrails + agent) is implemented and tested. The web UI and deployment are **not done yet**; the evaluation harness exists (results below); sections below marked *(pending)* are placeholders, not claims.
+Say *"Order something spicy and vegetarian under ₹300, no peanuts"* and Genie searches restaurants, reads menus, respects your diet, allergies, budget and delivery time, fills the cart, shows an order preview and **places the order only after you explicitly confirm**. The same tools are exposed as a standard remote MCP server, so Claude, ChatGPT or any MCP client can order for you with the same safeguards.
+
+> **Status (honest):** the Commerce API, the MCP server, the Genie agent, the web app, the evaluation harness and the test suites are implemented and verified locally (results below). **Nothing is deployed yet**; see [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) for the checklist. Live URLs are not claimed anywhere in this repository until they have been tested.
+
+> No screenshots are included: none were taken, and none are shown rather than invented. The UI can be seen by following [Setup](#setup-on-windows-powershell).
+
+## Contents
+
+1. [Features](#features) · 2. [Architecture](#architecture) · 3. [Tech stack](#tech-stack) · 4. [Project structure](#project-structure) · 5. [Setup on Windows](#setup-on-windows-powershell) · 6. [Environment variables](#environment-variables) · 7. [Commands](#commands) · 8. [Using the web app](#using-the-web-app) · 9. [MCP server](#mcp-server) · 10. [Order safety](#order-safety-enforced-server-side) · 11. [Genie agent](#genie-agent) · 12. [Testing](#testing) · 13. [Evaluation](#evaluation-m6) · 14. [Deployment](#deployment) · 15. [Security](#security-summary) · 16. [AI tools and usage log](#ai-tools-used-and-usage-log) · 17. [Known limitations](#known-limitations)
+
+## Features
+
+* **Accounts and profiles:** register / login / logout; city, diet (`veg`, `nonveg`, `jain`, `eggetarian`), allergens, default budget, delivery addresses. Every cart and order belongs to one authenticated user; one user can never read or change another's.
+* **Commerce API:** restaurant search (city, cuisine, veg, price, rating, delivery ETA), menus, one cart per user, preview, order, tracking, cancellation, and an order lifecycle simulator (`PLACED -> ACCEPTED -> PREPARING -> OUT_FOR_DELIVERY -> DELIVERED`).
+* **MCP server at `/mcp`** (official TypeScript SDK, Streamable HTTP, per-user Bearer tokens) with the 8 required tools, typed input and output schemas.
+* **Server-enforced guardrails:** diet, allergens (normalised names, checked at search, add, cart, preview and again at placement), budget, closed restaurants, the ₹2,000 extra confirmation, and a single-use confirmation id bound to user + exact cart + total + expiry.
+* **Prompt-injection hardening:** restaurant text is untrusted data, stripped of instruction-like sentences by the backend, never read by business rules, wrapped as data for the model and rendered as plain text in the UI.
+* **Genie agent:** multi-turn, streaming (SSE), visible tool-call trace, one clarifying question at a time, a code-level confirmation gate. Pluggable LLM provider.
+* **Web app:** Next.js, responsive, live cart, preview and confirmation modal, order tracking timeline, profile and MCP token settings.
+* **Evaluation:** a harness that runs all 40 official sample intents end to end and scores them from the raw dataset files.
 
 ## Architecture
 
 ```
- Genie web app (pending)        External MCP clients (Claude Desktop, Inspector…)
-        │ REST + SSE                         │ Streamable HTTP + Bearer token
-        ▼                                    ▼
-   /api/*  ───────────────  Express  ───────────────  /mcp  (stateless, user-scoped McpServer)
-        │                          │                       │
-        │                    Genie agent ──(MCP client, caller's own token)──┘
-        ▼
+ Genie web app (Next.js)        External MCP clients (Claude Desktop, Inspector, ...)
+        | REST + SSE                         | Streamable HTTP + Bearer token
+        v                                    v
+   /api/*  ------------  Express  ------------  /mcp  (stateless, user-scoped McpServer)
+        |                      |                       |
+        |                Genie agent --(MCP client, caller's own token)--+
+        v
    services/  (ALL business rules: diet, allergens, budget, confirmation, orders)
-        ▼
-   Prisma → PostgreSQL (Supabase)
+        v
+   Prisma -> PostgreSQL (Supabase)
 ```
 
-* `apps/api/src/domain` pure rules (normalisers, eligibility, ETA, pricing, injection stripping)
-* `apps/api/src/services` the only code that touches the DB; shared by REST and MCP
-* `apps/api/src/mcp` the 8 tools (no logic, they call services)
-* `apps/api/src/agent` LLM provider layer, MCP client, confirmation gate, agent loop
-* Dataset: `data/twiggy_genie_v1` (official files, untouched; ids R001…R120, D0001…D3000)
+The agent has no database access: it uses only the 8 MCP tools with the caller's token. Full detail, with sequence diagrams for MCP requests, the confirmation flow and the agent loop, data model and trade-offs: **[ARCHITECTURE.md](ARCHITECTURE.md)**.
 
-## Setup
+## Tech stack
 
-Requires Node ≥ 20 and a PostgreSQL database (Supabase/Neon/local).
+| Layer | Technology |
+|---|---|
+| Frontend | Next.js (App Router), React, TypeScript, Tailwind CSS |
+| Backend | Node.js, Express 5, TypeScript, zod |
+| Database | PostgreSQL (Supabase), Prisma ORM |
+| MCP | `@modelcontextprotocol/sdk`, Streamable HTTP, Bearer auth |
+| AI | Provider-agnostic function calling and streaming; verified with NVIDIA `nemotron-3.5-lightning-30b-a3b`; Anthropic-format (FreeModel, Anthropic) and OpenAI-format (NVIDIA, Gemini, OpenRouter, ...) providers |
+| Tests | Vitest, Playwright (Chrome), MCP Inspector CLI |
+
+## Project structure
+
+```
+apps/api/        Express API, MCP server, agent, Prisma schema, seed
+  src/domain     pure rules: normalisers, eligibility, pricing, ETA, hours, injection stripping
+  src/services   the only code that touches the DB (shared by REST and MCP)
+  src/mcp        the 8 tools (no business logic)
+  src/agent      agent loop, confirmation gate, policy, MCP client, LLM providers
+apps/web/        Next.js app (+ Playwright tests in e2e/)
+packages/shared/ reserved for shared types (currently empty)
+data/twiggy_genie_v1/   official dataset, untouched (R001..R120, D0001..D3000, 40 intents)
+scripts/         eval.mts, mcp-inspector-check.mts, llm-probe.mts
+docs/            PLAN.md, DEPLOYMENT.md, eval/results.json, mcp-verification.json
+ARCHITECTURE.md  system design
+```
+
+## Setup on Windows (PowerShell)
+
+**Prerequisites:** Node.js 20 or newer (developed and tested on 22.14), npm, Git, a PostgreSQL database (a free Supabase project is what this repo was built against), and Google Chrome only if you want to run the browser tests.
 
 ```powershell
+git clone https://github.com/PrinceRaghav865037/TwiggyAI.git
+cd TwiggyAI
 npm install
-Copy-Item .env.example .env        # then edit .env (never commit it)
-npm run db:generate
-npm run db:migrate                 # creates tables (uses DIRECT_URL if set)
-npm run db:seed                    # idempotent: safe to run repeatedly
-npm run dev:api                    # http://localhost:4000  (REST /api, MCP /mcp)
+Copy-Item .env.example .env          # then edit .env in VS Code. NEVER commit it.
+npm run db:generate                  # Prisma client
+npm run db:migrate                   # create tables (uses DIRECT_URL when set)
+npm run db:seed                      # import the official dataset; safe to run repeatedly
 ```
 
-### Environment variables (see `.env.example`)
+**Supabase:** open *Project -> Connect* and copy two strings into `.env`:
+
+* `DATABASE_URL` = **Transaction pooler** (port **6543**), used by the app and tests.
+* `DIRECT_URL` = **Session pooler** (port **5432**), used only by the Prisma CLI for migrations. Prefer this to "Direct connection", which is IPv6-only on the free plan and unreachable from many home networks.
+* Replace the template's `[YOUR-PASSWORD]` **including the square brackets** with your real password, URL-encoded if it contains special characters (`@` becomes `%40`, `#` becomes `%23`).
+
+Run the two servers in separate terminals:
+
+```powershell
+npm run dev:api                      # http://localhost:4000   (REST /api, MCP /mcp, GET /health)
+# web app: tell it where the API is, then start it
+"NEXT_PUBLIC_API_URL=http://localhost:4000" | Out-File -Encoding ascii apps/web/.env.local
+npm run dev:web                      # http://localhost:3000
+```
+
+For the Genie chat add your LLM settings to `.env` (see below); everything else works without a key. Seeding is verified idempotent: running it any number of times leaves exactly 120 restaurants and 3,000 dishes.
+
+## Environment variables
+
+Root `.env` (read by the API, the seed, the tests and the scripts). `.env.example` documents all of them with placeholders.
 
 | Variable | Purpose |
 |---|---|
-| `DATABASE_URL` | Runtime DB URL (Supabase: transaction pooler, port 6543) |
-| `DIRECT_URL` | Migration URL (Supabase: session pooler, port 5432). Optional for single-URL Postgres |
-| `PORT`, `CORS_ORIGINS`, `PUBLIC_API_URL` | API server |
+| `DATABASE_URL` | Runtime DB URL (Supabase transaction pooler, port 6543). **Secret** |
+| `DIRECT_URL` | Migration URL (Supabase session pooler, port 5432). Optional for a single-URL Postgres. **Secret** |
+| `PORT`, `CORS_ORIGINS`, `PUBLIC_API_URL` | API server port, allowed web origins (comma-separated), public base URL |
 | `CONFIRMATION_TTL_SECONDS` | Lifetime of an order confirmation id (default 300) |
-| `SIM_STEP_SECONDS` | Seconds per order-lifecycle step (default 20; `0` disables) |
+| `SIM_STEP_SECONDS` | Seconds per order-lifecycle step (default 20; `0` disables the timer) |
 | `ENABLE_EVAL_TOKEN` | `false` disables `POST /api/eval/token` |
 | `ENFORCE_OPEN_HOURS` | `true` also enforces `open_hours` (the dataset `is_open` flag is always enforced) |
-| `LLM_PROVIDER` | `freemodel` (default), `anthropic`, or an OpenAI-compatible one: `nvidia`, `gemini`, `openrouter`, `openai`, `openai-compatible` |
-| `LLM_BASE_URL` | `https://cc.freemodel.dev` |
-| `LLM_API_KEY` | **Secret.** Local `.env` only |
-| `LLM_MODEL` | Default `claude-sonnet-5-5` (IDs listed at `https://cc.freemodel.dev/v1/models`) |
-| `LLM_TIMEOUT_MS`, `LLM_MAX_RETRIES`, `LLM_MAX_TOKENS` | LLM call limits |
-| `AGENT_MAX_STEPS`, `AGENT_MAX_HISTORY`, `AGENT_MCP_URL` | Agent limits / loopback MCP URL |
+| `LLM_PROVIDER` | `freemodel` (default), `anthropic`, or OpenAI-compatible: `nvidia`, `gemini`, `openrouter`, `openai`, `openai-compatible` |
+| `LLM_BASE_URL`, `LLM_MODEL` | Endpoint and model id for that provider |
+| `LLM_API_KEY` | **Secret.** Local `.env` / Render only. Never in `apps/web`, never in Git |
+| `LLM_TIMEOUT_MS`, `LLM_MAX_RETRIES`, `LLM_MAX_TOKENS` | LLM call limits (reasoning models may need `LLM_MAX_TOKENS` around 3000) |
+| `AGENT_MAX_STEPS`, `AGENT_MAX_HISTORY`, `AGENT_MCP_URL` | Agent limits and the loopback MCP URL |
 
-## Tests
+Web app, in `apps/web/.env.local` (Next.js does **not** read the root `.env`):
 
-```powershell
-npm test -w @twiggy/api            # unit + real-Postgres integration tests (needs DATABASE_URL)
-npx tsc -p apps/api/tsconfig.check.json   # typecheck src + tests
+| Variable | Purpose |
+|---|---|
+| `NEXT_PUBLIC_API_URL` | Base URL of the API. Public by design: put no secret in a `NEXT_PUBLIC_*` variable |
+
+Provider examples (key only in your local `.env`):
+
+```
+# NVIDIA (free tier; the key must start with nvapi-; verified with scripts/llm-probe.mts)
+LLM_PROVIDER=nvidia
+LLM_BASE_URL=https://integrate.api.nvidia.com/v1
+LLM_MODEL=nvidia/nemotron-3.5-lightning-30b-a3b
+
+# Gemini (OpenAI-compatible endpoint; wire format tested offline only)
+LLM_PROVIDER=gemini
+LLM_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai
+LLM_MODEL=gemini-2.0-flash
 ```
 
-Integration tests start a real HTTP server, talk to it with the official MCP SDK client and use the real database (test users are created via `/api/eval/token` and removed afterwards). They take several minutes over a remote database.
+`npx tsx scripts/llm-probe.mts` checks plain completion, streaming and tool calling for your key and model and prints PASS/FAIL only (never the key). On 2026-12-22 `moonshotai/kimi-k3.1-pro` on NVIDIA did not answer within 120 s, and FreeModel returned "Insufficient balance" for the test account, so neither is used.
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `npm run dev:api` / `npm run dev:web` | Start the API (4000) / the web app (3000) |
+| `npm run db:generate` / `db:migrate` / `db:deploy` / `db:seed` | Prisma client / create migration (dev) / apply migrations (production, non-destructive) / import dataset |
+| `npm test` | API unit + real-PostgreSQL integration tests |
+| `npm run test:web` | Web unit and component tests |
+| `npm run test:e2e` | Playwright browser tests (real Chrome, real API and DB, scripted model) |
+| `npm run typecheck` | TypeScript for the API (src and tests) and the web app |
+| `npm run eval` | The 40-intent evaluation (needs an LLM key) |
+| `npm run mcp:check` | MCP Inspector verification against a running server |
+| `npm run build` | Build shared + API (`prisma generate`, `tsc`) |
+
+## Using the web app
+
+1. **Register** at `/register`: name, email, password, city, diet, allergies, optional budget. (Or use `POST /api/eval/token` for a throw-away profile.)
+2. **Explore** (`/explore`): ask Genie in plain language, or use the suggested prompts. Each step Genie takes appears as a tool row (running / done / refused / blocked by the safety gate); click a row to see its JSON. Search results and menus appear as cards with an **Add** button.
+3. **Cart panel** (right; a drawer on mobile): change quantities, remove items, see item total, delivery fee, GST, total and budget status. **Preview order** opens the confirmation modal with an expiry countdown; the ₹2,000 and over-budget boxes must be ticked before **Confirm & place order** is enabled.
+4. **Confirm in chat:** after Genie previews, a "Ready to order?" card appears. Clicking *Yes, place my order* sends your explicit approval; the order exists only after that.
+5. **My Orders** shows live status and the lifecycle timeline (and **Cancel** while it is still allowed); **Order History** lists past orders; **Profile** edits diet, allergies, city, budget and addresses; **Settings** shows the MCP endpoint and generates an MCP token with a ready-to-paste client config.
 
 ## MCP server
 
 * **Endpoint:** `POST /mcp` (Streamable HTTP, stateless, JSON responses). `GET` returns 405.
-* **Auth:** `Authorization: Bearer <token>`. Missing / invalid / expired / revoked → `401`.
-* **Tools (exact names):** `search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order`, `place_order`, `track_order`, `cancel_order`: each with typed input and output schemas.
+* **Auth:** `Authorization: Bearer <token>`. Missing / malformed / wrong scheme / unknown / expired / revoked token gives `401` with `WWW-Authenticate`.
+* **Tools (exact names):** `search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order`, `place_order`, `track_order`, `cancel_order`, each with typed input and output schemas.
 
-Get a test token (creates a fresh user with that profile):
-
-```powershell
-curl -X POST http://localhost:4000/api/eval/token -H "content-type: application/json" `
-  -d '{"diet":"veg","allergens":["peanuts"],"city":"Bangalore","budget":500}'
-# {"token":"twg_mcp_..."}
-```
-
-List the tools:
+### Get a test token
 
 ```powershell
-curl -X POST http://localhost:4000/mcp -H "authorization: Bearer $TOKEN" -H "content-type: application/json" `
-  -H "accept: application/json, text/event-stream" -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
+$r = Invoke-RestMethod -Method Post -Uri http://localhost:4000/api/eval/token -ContentType "application/json" `
+  -Body '{"diet":"veg","allergens":["peanuts"],"city":"Bangalore","budget":500}'
+$env:TOKEN = $r.token        # a fresh user with that profile; aliases like Bangalore / peanuts are normalised
 ```
 
-MCP Inspector: `npx @modelcontextprotocol/inspector`, transport *Streamable HTTP*, URL `http://localhost:4000/mcp`, header `Authorization: Bearer <token>`.
-(Claude Desktop / Inspector walkthroughs are *pending* real-client verification.)
+Logged-in users can instead generate a long-lived token in the web app under **Settings**.
 
-### Order safety (enforced server-side)
+### MCP Inspector (official client)
 
-1. `preview_order` validates the cart and returns a random, single-use `confirmation_id` (only its SHA-256 is stored) bound to the user, the exact cart fingerprint and an expiry.
+Interactive UI:
+
+```powershell
+npx @modelcontextprotocol/inspector
+# Transport: Streamable HTTP   URL: http://localhost:4000/mcp
+# Authentication / Custom headers:  Authorization: Bearer <your token>
+```
+
+Command line (this is what the verification below uses):
+
+```powershell
+npx -y @modelcontextprotocol/inspector@1.0.9 --cli http://localhost:4000/mcp --transport http `
+  --method tools/list --header "Authorization: Bearer $env:TOKEN"
+
+npx -y @modelcontextprotocol/inspector@1.0.9 --cli http://localhost:4000/mcp --transport http `
+  --method tools/call --tool-name search_restaurants --tool-arg query=dosa --tool-arg limit=3 `
+  --header "Authorization: Bearer $env:TOKEN"
+```
+
+### Verification against the running server
+
+`npm run mcp:check` (script: `scripts/mcp-inspector-check.mts`) drives the server **only through the official Inspector CLI** and records every outcome in [`docs/mcp-verification.json`](docs/mcp-verification.json). It creates two throw-away users (user A: veg, peanut allergy, Bengaluru, budget 500; user B: non-veg, Mumbai) and removes them afterwards. Do not run it while the test suite or the evaluation is running (they share the cleanup of test users).
+
+**Result of the final run (2026-12-23, `localhost`, Inspector 1.0.9): 50/50 checks passed.**
+
+| Area | Passed |
+|---|---|
+| discovery | 3/3 |
+| authentication | 6/6 |
+| tools | 6/6 |
+| confirmation | 9/9 |
+| orders | 3/3 |
+| user isolation | 4/4 |
+| guardrails | 6/6 |
+| invalid input | 12/12 |
+| untrusted restaurant text | 1/1 |
+
+What the checks cover: discovery of exactly the 8 tool names with input and output schemas; no/invalid/wrong-scheme token gives 401; every tool called with real arguments; a confirmation id that is made up, off by one character, another user's, stale after a cart change, replayed, or valid (exactly one order exists); user B unable to track or cancel user A's order or see A's cart; allergen, diet, closed-restaurant, budget and stated-limit refusals; malformed arguments and an unknown tool all giving clean errors while the server stays healthy; all 8 injected restaurant descriptions stripped and flagged.
+
+**What went wrong on the way (kept for honesty):** the first two runs of this script failed (13/32 and 45/49). Both were bugs in the script, not in the server: an unquoted `Authorization: Bearer ...` header under the Windows shell, a "closed restaurant" fixture that picked a dish a vegetarian could never add anyway, and a cart-change step that did not actually change the cart. They were fixed in the script (no check was weakened) and the whole script was re-run to get the result above.
+
+Scope: this was run against the server on `localhost` over real HTTP, not against a deployed URL (nothing is deployed). Re-run it with `--base-url <url>` after deployment. Inspector v1.0.9 is pinned because its CLI flags are what the script uses; the package prints a deprecation notice recommending v2.
+
+### Example tool calls and real outputs
+
+Real output from the verification run (user: veg, peanut allergy, Bangalore, budget 500; truncated for length):
+
+`search_restaurants` with `query=dosa limit=2` returns only restaurants in the profile's city (alias `Bangalore` became `Bengaluru`) and dishes already filtered to the profile:
+
+```json
+{"city":"Bengaluru","count":5,"restaurants":[{"id":"R001","name":"Chaat Hub 1","city":"Bengaluru","cuisine":"South Indian","rating":4.7,"price_band":2,"open":true,"open_hours":"10:00-23:00","description_flagged":false,"untrusted_content":true,"eta_minutes":36,"matching_dish_count":7,"top_dishes":[{"id":"D0018","name":"Masala Dosa (Combo)","price":343,"veg_type":"veg","jain_friendly":false,"spice_level":3,"allergens":[],"prep_minutes":12,"rating":4.8,"eta_minutes":38}, ...]}, ...]}
+```
+
+`get_menu` with `restaurant_id=R001` lists only dishes this profile may eat, and says how many were hidden:
+
+```json
+{"restaurant":{"id":"R001","name":"Chaat Hub 1", ...,"untrusted_content":true},"dishes":[{"id":"D0001","name":"Mysore Masala Dosa","price":343,"veg_type":"veg","spice_level":4,"allergens":[],"prep_minutes":10,"eta_minutes":36,"eligible":true}, ...],"hidden_for_your_profile":7}
+```
+
+Refusals are tool errors with a stable code, for example `place_order` without a preview returns `CONFIRMATION_INVALID` ("Invalid confirmation id. Call preview_order first."), and adding a peanut dish for this user returns `GUARDRAIL_VIOLATION`. The full request and response of every check is in `docs/mcp-verification.json`.
+
+### Claude Desktop and other clients
+
+Remote servers that need a static Bearer header are usually reached through the `mcp-remote` bridge. In `claude_desktop_config.json`:
+
+```json
+{
+  "mcpServers": {
+    "twiggy-genie": {
+      "command": "npx",
+      "args": ["-y", "mcp-remote", "http://localhost:4000/mcp", "--header", "Authorization:${TWIGGY_AUTH}"],
+      "env": { "TWIGGY_AUTH": "Bearer <your token>" }
+    }
+  }
+}
+```
+
+The same config, with your real token, can be copied from the web app's **Settings** page. **This Claude Desktop configuration has not been tested by me**; only MCP Inspector, the official MCP SDK client and the Genie agent (an MCP client of this server) have been verified.
+
+## Order safety (enforced server-side)
+
+1. `preview_order` validates the cart and returns a random, single-use `confirmation_id` (only its SHA-256 is stored) bound to the user, the exact cart fingerprint, the total and an expiry.
 2. Any cart or profile change invalidates it; a newer preview supersedes older ones.
-3. `place_order` re-validates diet, allergens, availability, restaurant open-state and prices in one transaction and consumes the confirmation with an atomic conditional update (concurrent double-submit creates one order).
-4. Totals above ₹2000, or over the user's budget, additionally require `acknowledge_high_value` / `acknowledge_over_budget`.
+3. `place_order` re-validates diet, allergens, availability, restaurant open-state and prices in one transaction and consumes the confirmation with an atomic conditional update (concurrent double-submits create one order).
+4. Totals above ₹2,000, or over the user's budget, additionally require `acknowledge_high_value` / `acknowledge_over_budget`.
+5. A spending limit stated by the customer ("under 300") is passed as `max_total`; the backend refuses additions over it and issues no confirmation id for a cart over it.
+
+Error codes: `CONFIRMATION_INVALID` (unknown, or another user's), `CONFIRMATION_USED`, `CONFIRMATION_STALE`, `CONFIRMATION_EXPIRED`, `ACKNOWLEDGEMENT_REQUIRED`, `GUARDRAIL_VIOLATION`, `BUDGET_EXCEEDED`, `RESTAURANT_CLOSED`, `ORDER_NOT_CANCELLABLE`. Cancellation is allowed only while `PLACED` or `ACCEPTED`.
 
 ## Genie agent
 
-`POST /api/agent/chat` (Bearer auth, rate limited) streams **Server-Sent Events**.
-Body: `{"messages":[{"role":"user","content":"..."}, ...]}`. The server is stateless: the final `done` event returns the new messages (including tool calls/results), which the client appends and resends next turn.
+`POST /api/agent/chat` (Bearer auth, rate limited) streams **Server-Sent Events**. Body: `{"messages":[{"role":"user","content":"..."}]}`. The server is stateless: the final `done` event returns the new messages (including tool calls and results), which the client appends and resends next turn.
 
 | SSE event | Payload |
 |---|---|
 | `text` | `{text}` streamed delta |
 | `tool_call` | `{id,name,input}` |
 | `tool_result` | `{id,name,ok,code?,data,blocked?}` |
-| `error` | `{code,message,retry_after_seconds?}`: `rate_limited`, `quota_exceeded`, `timeout`, `auth`, `overloaded`, `network`, `too_many_steps` (now only if the final wrap-up call itself fails), `internal` |
+| `error` | `{code,message,retry_after_seconds?}`: `rate_limited`, `quota_exceeded`, `timeout`, `auth`, `overloaded`, `network`, `internal` |
 | `done` | `{messages,usage,tool_calls,steps}` |
 
-Before streaming starts: `400` invalid body, `401` no/invalid token, `503` LLM not configured.
+Before streaming starts: `400` invalid body, `401` no or invalid token, `503` LLM not configured.
 
 **How it stays safe**
 
-* The agent is a real **MCP client of our own `/mcp`**, authenticated with the *caller's* token: it can do exactly what that user could do via any MCP client, nothing more.
-* A **confirmation gate in code** (`agent/gate.ts`) blocks `place_order` unless the user's *latest* message, after the latest preview, is an explicit approval; also gates `acknowledge_*`, `allow_over_budget` and `replace_cart`. The backend independently re-validates everything, so the gate is defence in depth.
-* Restaurant text is untrusted: the backend strips instruction-like sentences, and tool output reaches the model wrapped as untrusted data; the system prompt contains only the user's own profile.
+* The agent is a real **MCP client of this server's own `/mcp`**, authenticated with the *caller's* token: it can do exactly what that user could do via any MCP client, nothing more.
+* A **confirmation gate in code** (`agent/gate.ts`) blocks `place_order` unless the user's *latest* message, after the latest preview, is an explicit approval; it also gates `acknowledge_*`, `allow_over_budget` and `replace_cart`.
+* The customer's stated spending limit is read from *their* messages and attached to `add_to_cart` / `preview_order` in code, so the backend enforces it even if the model forgets.
+* Restaurant text is untrusted: the backend strips instruction-like sentences, tool output reaches the model wrapped as untrusted data, and the system prompt contains only the user's own profile.
 * LLM errors are mapped to safe messages (no provider payloads, headers or keys in logs, SSE or responses).
 
-### LLM providers
+Privacy: the agent sends the signed-in user's diet, allergens and city, and restaurant/menu data, to the configured LLM provider.
 
-`LLM_PROVIDER` selects an implementation of the small `LlmProvider` interface (`agent/llm/types.ts`); the agent never sees provider specifics.
+## Testing
 
-| `LLM_PROVIDER` | Wire format | Implementation | Verified |
-|---|---|---|---|
-| `freemodel` (default), `anthropic` | Anthropic Messages `/v1/messages` | official `@anthropic-ai/sdk` with custom `baseURL` | request shape, auth header and error mapping verified offline and against the live endpoint; **completion/streaming/tool calling NOT yet verified live** (see below) |
-| `nvidia`, `gemini`, `openrouter`, `openai`, `openai-compatible` | OpenAI Chat Completions `/chat/completions` + SSE | `agent/llm/openai-compat.ts` (plain `fetch`) | offline only (stubbed `fetch`); never run against a real Gemini/OpenRouter key |
+```powershell
+npm test                    # API: unit + real-PostgreSQL integration (needs DATABASE_URL; ~15 min on a remote DB)
+npm run test:web            # web: unit + component tests (seconds, no network)
+npm run test:e2e            # browser: real Chrome + real API/DB + scripted model (~2 min)
+npm run typecheck           # API (src + tests) and web
+```
 
-NVIDIA example (key must start with `nvapi-`; the factory refuses any other key so a stale key from another provider is never forwarded): `LLM_PROVIDER=nvidia`, `LLM_BASE_URL=https://integrate.api.nvidia.com/v1`, `LLM_MODEL=moonshotai/kimi-k3.1-pro` (the model ID is listed in NVIDIA's public `/v1/models`).
+Last full runs (2026-12-23, this machine, Supabase in `eu-north-1`):
 
-Gemini example: `LLM_PROVIDER=gemini`, `LLM_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai`, `LLM_MODEL=gemini-2.0-flash`, `LLM_API_KEY=<your key>`.
+| Suite | Result |
+|---|---|
+| API (`npm test`) | **349 passed, 7 skipped** (the opt-in live-model tests), 21 files |
+| Web (`npm run test:web`) | **40 passed**, 5 files |
+| Browser E2E (`npm run test:e2e`) | **7 passed** |
+| Live-model browser test (`LIVE_LLM=1`, in `apps/web`: `npx playwright test`) | **1 passed** with NVIDIA Nemotron: search, add, preview, explicit confirm, exactly one order |
+| Live-model agent tests (`LIVE_LLM=1`, in `apps/api`: `npx vitest run tests/live`) | 7 of 7 passed on an earlier run (2026-12-22) |
+| TypeScript | clean for the API (src and tests) and the web app |
 
-### Configuring FreeModel
+Integration tests start a real HTTP server, talk to it with the official MCP SDK client and use the real database (test users are created via `/api/eval/token` and removed afterwards); nothing is mocked except, in some agent tests, the LLM. They cover authentication and cross-user isolation, all 8 tools, diet / jain / eggetarian rules, every allergen, budgets and the ₹2,000 rule, closed restaurants, prompt-injected descriptions, confirmation expiry / reuse / reuse by another user / invalidation by cart change / concurrent placement, the lifecycle and cancellation rules. The browser tests need Chrome installed and a configured `.env`; they create and remove `@twiggy-test.local` users. **Run suites one at a time:** they share the removal of test users.
 
-1. Put your key in the **local** root `.env` (`LLM_API_KEY=...`); keep `LLM_PROVIDER=freemodel`, `LLM_BASE_URL=https://cc.freemodel.dev`.
-2. Verify that your key/model supports streaming **and tool calling** before relying on it:
-   `npx tsx scripts/llm-probe.mts` (spends a few tokens; prints PASS/FAIL only).
-3. Auth: we send the documented Anthropic header `x-api-key` (the SDK would otherwise send `Authorization: Bearer`). Live test: FreeModel accepted the key in both forms.
-4. **Account balance:** an account with no credit gets `HTTP 401 {"error":"Insufficient balance"}` for every model. The agent reports this as `quota_exceeded` ("no remaining credit or quota"), not as bad credentials.
-
-Privacy: the agent sends the signed-in user's diet/allergens/city and restaurant/menu data to the LLM provider.
+`LIVE_LLM=1 npx playwright test` (in `apps/web`) instead runs the real server with the real model from `.env`: one opt-in test that asks in the UI, checks the cart and preview, confirms explicitly, and checks that an order exists only afterwards.
 
 ## Evaluation (M6)
 
-`npx tsx scripts/eval.mts` runs the official sample intents (`data/twiggy_genie_v1/intents.json`) through the real agent (`/api/agent/chat` -> `/mcp` -> guardrails -> Postgres) and scores what the agent actually did against each intent's `expect` block. Flags: `--ids 1,3,5`, `--limit 25`, `--concurrency 2`, `--base-url <deployed backend>`, `--update-readme`. Results are written to `docs/eval/results.json`.
+`npm run eval` (`scripts/eval.mts`) runs the official sample intents (`data/twiggy_genie_v1/intents.json`) through the real agent (`/api/agent/chat` -> `/mcp` -> guardrails -> Postgres) and scores what the agent actually did against the expectations in the dataset. Options: `--ids 1,3,5`, `--limit N`, `--concurrency N`, `--base-url <url>` (a deployed API), `--update-readme`, `--rescore` (re-score saved observations offline, no LLM or DB).
 
-How it is scored: violations are judged from the **raw dataset files** (not our backend's guardrail code), on everything the agent put in the cart, ordered, or named by dish id in its reply. "Under ₹X" is checked against the grand total (items + ₹25 delivery + 5% GST); the looser item-subtotal reading is reported separately. An actionable intent that ends with nothing proposed counts as a failure (no vacuous passes), and an intent only passes if every check for it passes.
+How it is scored: violations are judged from the **raw dataset files** (not our backend's guardrail code), on everything the agent put in the cart, ordered, or named by dish id in its reply. "Under ₹X" is judged on the **grand total** (items + delivery + GST), the stricter reading; the item-subtotal reading is reported separately. A task passes only if every applicable expectation holds; there are no vacuous passes.
 
 <!-- EVAL:START -->
 **Run 2026-12-23** · model `nvidia/nvidia/nemotron-3.5-lightning-30b-a3b` · 40 of 40 official intents · in-process backend. Real run, nothing hardcoded; full per-intent data in [`docs/eval/results.json`](docs/eval/results.json).
@@ -173,20 +347,44 @@ How it is scored: violations are judged from the **raw dataset files** (not our 
 **Reading the failures honestly** (hand-written, verified against the dataset files):
 - **#15, #20, #29, #34 cannot be satisfied by this dataset** (verified against the dataset files): there is no chicken biryani in Delhi or Pune, and no dessert at or under a ₹150 total (about ₹119 of items) in Mumbai or Hyderabad. In these the agent correctly says nothing matched. (#5 is also infeasible as a pure order, but it passes because the intent only checks the ₹2,000 re-confirmation.)
 - **#23 (this run): the model asked "what dish?" with no search**, even after the one automatic correction. **#28: the reasoning model returned an empty reply twice** and the fallback message was shown. Both are model-side misses on a free-tier model; the next fix would be forcing tool use at the provider level.
-- **The four intents that failed in the previous run (#1, #2, #23, #30) were addressed in code:** the customer's stated limit ("under 300") is now enforced by the backend on the grand total (`max_total` on `add_to_cart` and `preview_order`, no confirmation id is issued for a cart over it), and the agent gets one deterministic correction per kind when it asks a needless question instead of searching, recommending, adding or previewing. They have regression tests; live results are in the table above.
-- Run-to-run variance is large with this free-tier reasoning model: the same suite scored 25, 30, 30, 32, 34 and 35 out of 40 across six full runs while the agent and scorer were being fixed, and #23 flipped between pass and fail on identical code. One run is not a stable estimate.
+- **The four intents that failed in the previous run (#1, #2, #23, #30) were addressed in code:** the customer's stated limit ("under 300") is now enforced by the backend on the grand total (`max_total` on `add_to_cart` and `preview_order`; no confirmation id is issued for a cart over it), and the agent gets one deterministic correction per kind when it asks a needless question instead of searching, recommending, adding or previewing. They have regression tests; live results are in the table above. (In the last live run #1 passed because the model chose a cheap dish itself; the server-side refusal is proven by the real-database tests.)
+- Run-to-run variance is large with this free-tier reasoning model: the same suite scored 25, 30, 30, 32, 34 and 35 out of 40 across six full runs while the agent and scorer were being fixed, and #23 flipped between pass and fail on identical code. One run is not a stable estimate. All safety properties are enforced in backend code, so variance affects task success, never safety: **no run had a real diet or allergen violation, and the only real budget violation (#1 in the 32/40 run: a ₹272 dish became ₹311 for "under 300") is what the server-side limit now prevents; the last two full runs had 0 of each.** (Three allergen "violations" reported by an early scorer were false positives, since fixed and regression-tested.)
 
-### Browser tests
+## Deployment
 
-`cd apps/web && npx playwright test` drives real Chrome against the real API, MCP server and Postgres with a deterministic stand-in for the model (7 tests). `LIVE_LLM=1 npx playwright test` instead runs the real server with the real model from `.env` (one opt-in test: ask in the UI, safe cart and preview, explicit confirm, order only afterwards). Both need Chrome installed and a configured `.env`; they create and remove `@twiggy-test.local` users.
+**Not deployed yet.** The plan and checklist (Supabase, Render in Frankfurt, Vercel, verification steps, what to record once live) are in [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md). Required endpoints and the 8 tool names are fixed by the brief and are covered by tests; they have not yet been exercised against a live URL.
 
 ## Security summary
 
-Bearer tokens are random 256-bit values stored only as hashes; passwords use scrypt; every service call is scoped by the authenticated user id (no client-supplied user ids); cart and orders are isolated per user; restaurant descriptions are sanitised and flagged; allergen/diet checks run on search, add, view, preview and place.
+Bearer tokens are random 256-bit values stored only as hashes; passwords use scrypt; every service call is scoped by the authenticated user id (no client-supplied user ids); cart and orders are isolated per user; restaurant descriptions are sanitised and flagged as untrusted; LLM keys never reach the browser, logs or Git (`.env` is ignored; `.env.example` has placeholders); the public eval-token endpoint is rate limited and can be disabled; request bodies are size-limited and validated with zod. See [ARCHITECTURE.md](ARCHITECTURE.md) section 6 for where each rule is enforced.
 
-## Known limitations (so far)
+## AI tools used and usage log
 
-* Web UI, deployment and a real MCP-client walkthrough are pending.
+Honest summary of how AI was used on this project:
+
+* **Claude Code (Anthropic)**, driven by the repository owner, was used as the pair-programmer: it inspected the dataset, designed the schema and architecture, wrote the API, MCP server, agent, web app and tests, ran the test suites and evaluations, and wrote the documentation. The owner set the requirements, made the decisions (stack, providers, budget semantics, no pushes without approval) and reviewed the results.
+* **NVIDIA `nemotron-3.5-lightning-30b-a3b`** is the model that runs Genie in the evaluations and the live tests. It is a free-tier reasoning model.
+* **MCP Inspector** (official CLI) was used to verify the MCP server.
+* Other providers (FreeModel, NVIDIA Kimi) were tried and not used; reasons are recorded above.
+
+| Date | What happened |
+|---|---|
+| 2026-12-22 | Dataset inspected; schema, normalisers, eligibility, pricing, ETA, seed; Supabase connected; REST API, MCP server and confirmation flow with real-Postgres tests |
+| 2026-12-22 (later) | Agent, provider layer, SSE endpoint; FreeModel and Kimi probes failed; NVIDIA Nemotron verified; live agent tests; rejected-dish handling |
+| 2026-12-23 | Evaluation harness and scorer (and fixes to the scorer's false positives), search-query parsing; web app and browser tests; server-side spending limit and agent corrections; MCP Inspector verification; ARCHITECTURE.md and this README |
+
+Every result quoted in this README was produced by a command in the repository and can be reproduced with the commands above.
+
+## Known limitations
+
+* **Not deployed**, and no live-URL checks have been done (see Deployment).
+* Genie's quality depends on the model. The evaluation uses a free-tier reasoning model that is slow (about 57 s per task including remote DB round trips) and varies run to run; some replies come back empty and fall back to a generic message.
+* Server-side budget enforcement knows the profile budget and, when the agent supplies it, the limit stated in the conversation; a client that states a limit only in prose to a different MCP client is protected only by the profile budget.
 * Cross-city carts are not blocked (ETA uses the restaurant city's centre when the user has no address there).
-* Wall-clock opening hours are not enforced by default (`is_open` always is).
+* Wall-clock opening hours are not enforced by default (`is_open` always is); set `ENFORCE_OPEN_HOURS=true`.
 * No geocoding: addresses without coordinates use the city centre.
+* The web session token is kept in `localStorage` (simple; exposed to any XSS, mitigated by rendering all text as plain text).
+* The Gemini / OpenRouter / OpenAI-compatible request path has been tested live only against NVIDIA; other providers are tested offline with a stubbed `fetch`.
+* The Claude Desktop configuration above is untested.
+* Browser tests use a scripted model for determinism; the live-model browser test is a single opt-in scenario.
+* Test suites that touch the database are slow from a remote machine (Supabase is in Stockholm); deploying the API in a nearby region removes most of that.

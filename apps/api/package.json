@@ -12,8 +12,9 @@
     "db:deploy": "prisma migrate deploy",
     "db:seed": "tsx --env-file=../../.env src/seed/seed.ts",
     "test": "vitest run",
-    "eval": "tsx --env-file=../../.env src/eval/run.ts",
-    "typecheck": "tsc -p tsconfig.json --noEmit"
+    "eval": "tsx --env-file=../../.env ../../scripts/eval.mts",
+    "mcp:check": "tsx --env-file=../../.env ../../scripts/mcp-inspector-check.mts",
+    "typecheck": "tsc -p tsconfig.check.json"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.24.0",

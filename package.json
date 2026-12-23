@@ -11,8 +11,13 @@
     "build": "npm run build -w @twiggy/shared && npm run build -w @twiggy/api",
     "db:generate": "npm run db:generate -w @twiggy/api",
     "db:migrate": "npm run db:migrate -w @twiggy/api",
+    "db:deploy": "npm run db:deploy -w @twiggy/api",
     "db:seed": "npm run db:seed -w @twiggy/api",
     "test": "npm run test -w @twiggy/api",
-    "eval": "npm run eval -w @twiggy/api"
+    "test:web": "npm run test -w @twiggy/web",
+    "test:e2e": "npm run test:e2e -w @twiggy/web",
+    "typecheck": "npm run typecheck -w @twiggy/api && npm run typecheck -w @twiggy/web",
+    "eval": "npm run eval -w @twiggy/api",
+    "mcp:check": "npm run mcp:check -w @twiggy/api"
   }
 }

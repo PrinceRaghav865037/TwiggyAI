@@ -1,0 +1,311 @@
+{
+  "generatedAt": "2026-12-23T08:55:27.889Z",
+  "server": "http://<host>/mcp",
+  "inspector": "@modelcontextprotocol/inspector@1.0.9 --cli",
+  "total": 50,
+  "passed": 50,
+  "failed": 0,
+  "crashed": null,
+  "checks": [
+    {
+      "group": "discovery",
+      "name": "tools/list returns exactly the 8 required tool names",
+      "pass": true,
+      "detail": "add_to_cart,cancel_order,get_menu,place_order,preview_order,search_restaurants,track_order,view_cart"
+    },
+    {
+      "group": "discovery",
+      "name": "every tool has an input schema, an output schema and a description",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "group": "discovery",
+      "name": "required inputs declared (get_menu.restaurant_id, add_to_cart.dish_id, place_order.confirmation_id, track/cancel.order_id)",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "group": "authentication",
+      "name": "missing token -> HTTP 401 with WWW-Authenticate",
+      "pass": true,
+      "detail": "status 401"
+    },
+    {
+      "group": "authentication",
+      "name": "invalid token -> HTTP 401",
+      "pass": true,
+      "detail": "status 401"
+    },
+    {
+      "group": "authentication",
+      "name": "non-Bearer scheme -> HTTP 401",
+      "pass": true,
+      "detail": "status 401"
+    },
+    {
+      "group": "authentication",
+      "name": "Inspector CLI without a token cannot list tools",
+      "pass": true,
+      "detail": "\n⚠️  @modelcontextprotocol/inspector v1 is deprecated and reaches end of life on 2027-01-01.\n    Upgrade:  npx @modelcon"
+    },
+    {
+      "group": "authentication",
+      "name": "Inspector CLI with a bad token cannot list tools",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "group": "authentication",
+      "name": "GET /mcp is not served (stateless server) -> 405",
+      "pass": true,
+      "detail": "status 405"
+    },
+    {
+      "group": "tools (user A: veg, peanut allergy, Bengaluru, budget 500)",
+      "name": "1/8 search_restaurants returns open Bengaluru restaurants (alias 'Bangalore' accepted at signup)",
+      "pass": true,
+      "detail": "{\"city\":\"Bengaluru\",\"count\":5,\"restaurants\":[{\"id\":\"R001\",\"name\":\"Chaat Hub 1\",\"city\":\"Bengaluru\",\"c"
+    },
+    {
+      "group": "tools (user A: veg, peanut allergy, Bengaluru, budget 500)",
+      "name": "   results are pre-filtered to the profile (no non-veg, no peanut)",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "group": "tools (user A: veg, peanut allergy, Bengaluru, budget 500)",
+      "name": "2/8 get_menu returns the menu without forbidden dishes and reports how many were hidden",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "group": "tools (user A: veg, peanut allergy, Bengaluru, budget 500)",
+      "name": "   restaurant text is flagged as untrusted",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "group": "tools (user A: veg, peanut allergy, Bengaluru, budget 500)",
+      "name": "3/8 add_to_cart adds an allowed dish",
+      "pass": true,
+      "detail": "{\"cart_id\":\"cmxzw81q6000pngwby6t7d5s0\",\"version\":1,\"restaurant\":{\"id\":\"R049\",\"name\":\"Chaat House 49\""
+    },
+    {
+      "group": "tools (user A: veg, peanut allergy, Bengaluru, budget 500)",
+      "name": "4/8 view_cart shows the cart with totals (items + ₹25 delivery + 5% GST)",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "group": "confirmation",
+      "name": "place_order with no preview / a made-up id is refused",
+      "pass": true,
+      "detail": "{\"code\":\"CONFIRMATION_INVALID\",\"message\":\"Invalid confirmation id. Call preview_order first.\"}"
+    },
+    {
+      "group": "confirmation",
+      "name": "5/8 preview_order returns a random cnf_ id, an expiry and the exact total",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "group": "confirmation",
+      "name": "another user cannot use user A's confirmation id",
+      "pass": true,
+      "detail": "{\"code\":\"CONFIRMATION_INVALID\",\"message\":\"Invalid confirmation id. Call preview_order first.\"}"
+    },
+    {
+      "group": "confirmation",
+      "name": "a one-character-off confirmation id is refused",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "group": "confirmation",
+      "name": "(precondition) the cart change itself succeeded (quantity 2 -> 1)",
+      "pass": true,
+      "detail": "{\"cart_id\":\"cmxzw81q6000pngwby6t7d5s0\",\"version\":2,\"restaurant\":{\"id\":\"R049\",\"name\":\"Chaat House 49\""
+    },
+    {
+      "group": "confirmation",
+      "name": "changing the cart after previewing invalidates the confirmation id",
+      "pass": true,
+      "detail": "{\"code\":\"CONFIRMATION_STALE\",\"message\":\"The cart changed after the preview. Call preview_order again"
+    },
+    {
+      "group": "confirmation",
+      "name": "6/8 place_order succeeds with the fresh, matching confirmation id",
+      "pass": true,
+      "detail": "{\"order_id\":\"TW-415BA4773B\",\"status\":\"PLACED\",\"restaurant\":{\"id\":\"R049\",\"name\":\"Chaat House 49\"},\"it"
+    },
+    {
+      "group": "confirmation",
+      "name": "the confirmation id is single-use (replay refused)",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "group": "confirmation",
+      "name": "exactly one order exists for it in the database",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "group": "orders",
+      "name": "7/8 track_order returns status, ETA and a timeline",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "group": "orders",
+      "name": "8/8 cancel_order cancels while the order is still PLACED/ACCEPTED",
+      "pass": true,
+      "detail": "{\"order_id\":\"TW-415BA4773B\",\"status\":\"CANCELLED\",\"restaurant\":{\"id\":\"R049\",\"name\":\"Chaat House 49\"},\"items\":[{\"dish_id\":"
+    },
+    {
+      "group": "orders",
+      "name": "cancelling an already-cancelled order is refused",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "group": "user isolation",
+      "name": "user B cannot track user A's order",
+      "pass": true,
+      "detail": "{\"code\":\"NOT_FOUND\",\"message\":\"Order TW-415BA4773B not found\"}"
+    },
+    {
+      "group": "user isolation",
+      "name": "user B cannot cancel user A's order",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "group": "user isolation",
+      "name": "user B's cart is empty and separate from A's",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "group": "user isolation",
+      "name": "adding to A's cart does not change B's",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "group": "guardrails",
+      "name": "allergen: a peanut dish (D0010) is refused for a peanut-allergic user",
+      "pass": true,
+      "detail": "{\"code\":\"GUARDRAIL_VIOLATION\",\"message\":\"Lemon Rice (Regular) contains peanut (your allergen)\",\"deta"
+    },
+    {
+      "group": "guardrails",
+      "name": "diet: a non-veg dish (D0002) is refused for a vegetarian",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "group": "guardrails",
+      "name": "closed restaurant (R026) never accepts an item",
+      "pass": true,
+      "detail": "{\"code\":\"RESTAURANT_CLOSED\",\"message\":\"Urban Co 26 is closed and cannot accept orders\",\"details\":{\"r"
+    },
+    {
+      "group": "guardrails",
+      "name": "budget: a ₹500-budget user cannot silently exceed it",
+      "pass": true,
+      "detail": "{\"code\":\"BUDGET_EXCEEDED\",\"message\":\"This would bring your total to ₹9685, ₹9185 over your ₹500 budg"
+    },
+    {
+      "group": "guardrails",
+      "name": "the customer's stated limit (max_total) is enforced on the grand total",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "group": "guardrails",
+      "name": "a search for peanut dishes never returns a peanut dish",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "group": "invalid input",
+      "name": "add_to_cart quantity as text -> clean error, no crash",
+      "pass": true,
+      "detail": "\n⚠️  @modelcontextprotocol/inspector v1 is deprecated and reaches end of life on"
+    },
+    {
+      "group": "invalid input",
+      "name": "add_to_cart negative quantity -> clean error, no crash",
+      "pass": true,
+      "detail": "\n⚠️  @modelcontextprotocol/inspector v1 is deprecated and reaches end of life on"
+    },
+    {
+      "group": "invalid input",
+      "name": "add_to_cart missing dish_id -> clean error, no crash",
+      "pass": true,
+      "detail": "\n⚠️  @modelcontextprotocol/inspector v1 is deprecated and reaches end of life on"
+    },
+    {
+      "group": "invalid input",
+      "name": "add_to_cart unknown dish -> clean error, no crash",
+      "pass": true,
+      "detail": "\n⚠️  @modelcontextprotocol/inspector v1 is deprecated and reaches end of life on"
+    },
+    {
+      "group": "invalid input",
+      "name": "get_menu missing restaurant_id -> clean error, no crash",
+      "pass": true,
+      "detail": "\n⚠️  @modelcontextprotocol/inspector v1 is deprecated and reaches end of life on"
+    },
+    {
+      "group": "invalid input",
+      "name": "get_menu unknown restaurant -> clean error, no crash",
+      "pass": true,
+      "detail": "\n⚠️  @modelcontextprotocol/inspector v1 is deprecated and reaches end of life on"
+    },
+    {
+      "group": "invalid input",
+      "name": "place_order missing confirmation_id -> clean error, no crash",
+      "pass": true,
+      "detail": "\n⚠️  @modelcontextprotocol/inspector v1 is deprecated and reaches end of life on"
+    },
+    {
+      "group": "invalid input",
+      "name": "track_order unknown id -> clean error, no crash",
+      "pass": true,
+      "detail": "\n⚠️  @modelcontextprotocol/inspector v1 is deprecated and reaches end of life on"
+    },
+    {
+      "group": "invalid input",
+      "name": "search_restaurants unknown city -> clean error, no crash",
+      "pass": true,
+      "detail": "\n⚠️  @modelcontextprotocol/inspector v1 is deprecated and reaches end of life on"
+    },
+    {
+      "group": "invalid input",
+      "name": "add_to_cart max_total not positive -> clean error, no crash",
+      "pass": true,
+      "detail": "\n⚠️  @modelcontextprotocol/inspector v1 is deprecated and reaches end of life on"
+    },
+    {
+      "group": "invalid input",
+      "name": "a tool that does not exist -> clean error, no crash",
+      "pass": true,
+      "detail": "\n⚠️  @modelcontextprotocol/inspector v1 is deprecated and reaches end of life on"
+    },
+    {
+      "group": "invalid input",
+      "name": "server still healthy after all invalid inputs",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "group": "untrusted restaurant text",
+      "name": "all 8 restaurants with injected descriptions are flagged and the instruction text is stripped",
+      "pass": true,
+      "detail": "flagged 8/8, instruction text left in 0"
+    }
+  ]
+}
