@@ -24,7 +24,6 @@ export const config = {
   port: num(process.env.PORT, 4000),
   corsOrigins: parseOrigins(process.env.CORS_ORIGINS),
   trustProxy: parseTrustProxy(process.env.TRUST_PROXY),
-  publicApiUrl: process.env.PUBLIC_API_URL ?? `http://localhost:${num(process.env.PORT, 4000)}`,
   confirmationTtlSeconds: num(process.env.CONFIRMATION_TTL_SECONDS, 300),
   simStepSeconds: num(process.env.SIM_STEP_SECONDS, 20),
   enableEvalToken: process.env.ENABLE_EVAL_TOKEN !== "false",

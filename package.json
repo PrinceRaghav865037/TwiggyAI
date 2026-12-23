@@ -4,7 +4,7 @@
   "version": "1.0.0",
   "description": "Twiggy Genie: AI food ordering agent over MCP",
   "workspaces": ["apps/*", "packages/*"],
-  "engines": { "node": ">=20" },
+  "engines": { "node": ">=20 <25" },
   "scripts": {
     "dev:api": "npm run dev -w @twiggy/api",
     "dev:web": "npm run dev -w @twiggy/web",

@@ -1,5 +1,8 @@
 # Twiggy Genie – Implementation Plan (Phase 1 output)
 
+> **Historical (Phase 1, 2026-12-21).** This is the original plan. The deployment targets changed to Supabase + Render + Netlify; see [DEPLOYMENT.md](DEPLOYMENT.md) and [../ARCHITECTURE.md](../ARCHITECTURE.md) for the current design.
+
+
 ## Dataset facts (verified by script, not assumed)
 - 120 restaurants (R001–R120), 20 per city: **Bengaluru**, Mumbai, Delhi, Hyderabad, Chennai, Pune. 8 cuisines. `price_band` 1–3 (README says 1–4; none are 4).
 - 9 closed restaurants (`is_open:false`): R013, R026, R039, R052, R065, R078, R091, R104, R117. 12 restaurants have overnight hours `18:00-02:00`.

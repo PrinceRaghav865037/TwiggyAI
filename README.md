@@ -106,9 +106,10 @@ Root `.env` (read by the API, the seed, the tests and the scripts). `.env.exampl
 |---|---|
 | `DATABASE_URL` | Runtime DB URL (Supabase transaction pooler, port 6543). **Secret** |
 | `DIRECT_URL` | Migration URL (Supabase session pooler, port 5432). Optional for a single-URL Postgres. **Secret** |
-| `PORT`, `CORS_ORIGINS`, `PUBLIC_API_URL` | API server port, allowed web origins (comma-separated), public base URL |
+| `PORT`, `CORS_ORIGINS` | API server port (hosting platforms inject it), allowed web origins (comma-separated; spaces and trailing slashes are ignored) |
 | `CONFIRMATION_TTL_SECONDS` | Lifetime of an order confirmation id (default 300) |
 | `SIM_STEP_SECONDS` | Seconds per order-lifecycle step (default 20; `0` disables the timer) |
+| `TRUST_PROXY` | Reverse-proxy hops to trust for the client IP used by the rate limiter (default `1`; `false` for none). How to choose it on Render: [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) |
 | `ENABLE_EVAL_TOKEN` | `false` disables `POST /api/eval/token` |
 | `ENFORCE_OPEN_HOURS` | `true` also enforces `open_hours` (the dataset `is_open` flag is always enforced) |
 | `LLM_PROVIDER` | `freemodel` (default), `anthropic`, or OpenAI-compatible: `nvidia`, `gemini`, `openrouter`, `openai`, `openai-compatible` |

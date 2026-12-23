@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-23T12:29:13.765Z",
+  "generatedAt": "2026-12-23T12:57:22.960Z",
   "server": "http://<host>/mcp",
   "inspector": "@modelcontextprotocol/inspector@1.0.9 --cli",
   "total": 50,
@@ -89,7 +89,7 @@
       "group": "tools (user A: veg, peanut allergy, Bengaluru, budget 500)",
       "name": "3/8 add_to_cart adds an allowed dish",
       "pass": true,
-      "detail": "{\"cart_id\":\"cmy03uzt10009ncwbeuuo0v4v\",\"version\":1,\"restaurant\":{\"id\":\"R049\",\"name\":\"Chaat House 49\""
+      "detail": "{\"cart_id\":\"cmy04urtt0004gcwb9syvu0m2\",\"version\":1,\"restaurant\":{\"id\":\"R049\",\"name\":\"Chaat House 49\""
     },
     {
       "group": "tools (user A: veg, peanut allergy, Bengaluru, budget 500)",
@@ -125,7 +125,7 @@
       "group": "confirmation",
       "name": "(precondition) the cart change itself succeeded (quantity 2 -> 1)",
       "pass": true,
-      "detail": "{\"cart_id\":\"cmy03uzt10009ncwbeuuo0v4v\",\"version\":2,\"restaurant\":{\"id\":\"R049\",\"name\":\"Chaat House 49\""
+      "detail": "{\"cart_id\":\"cmy04urtt0004gcwb9syvu0m2\",\"version\":2,\"restaurant\":{\"id\":\"R049\",\"name\":\"Chaat House 49\""
     },
     {
       "group": "confirmation",
@@ -137,7 +137,7 @@
       "group": "confirmation",
       "name": "6/8 place_order succeeds with the fresh, matching confirmation id",
       "pass": true,
-      "detail": "{\"order_id\":\"TW-37D88923D4\",\"status\":\"PLACED\",\"restaurant\":{\"id\":\"R049\",\"name\":\"Chaat House 49\"},\"it"
+      "detail": "{\"order_id\":\"TW-620DAF9025\",\"status\":\"PLACED\",\"restaurant\":{\"id\":\"R049\",\"name\":\"Chaat House 49\"},\"it"
     },
     {
       "group": "confirmation",
@@ -161,7 +161,7 @@
       "group": "orders",
       "name": "8/8 cancel_order cancels while the order is still PLACED/ACCEPTED",
       "pass": true,
-      "detail": "{\"order_id\":\"TW-37D88923D4\",\"status\":\"CANCELLED\",\"restaurant\":{\"id\":\"R049\",\"name\":\"Chaat House 49\"},\"items\":[{\"dish_id\":"
+      "detail": "{\"order_id\":\"TW-620DAF9025\",\"status\":\"CANCELLED\",\"restaurant\":{\"id\":\"R049\",\"name\":\"Chaat House 49\"},\"items\":[{\"dish_id\":"
     },
     {
       "group": "orders",
@@ -173,7 +173,7 @@
       "group": "user isolation",
       "name": "user B cannot track user A's order",
       "pass": true,
-      "detail": "{\"code\":\"NOT_FOUND\",\"message\":\"Order TW-37D88923D4 not found\"}"
+      "detail": "{\"code\":\"NOT_FOUND\",\"message\":\"Order TW-620DAF9025 not found\"}"
     },
     {
       "group": "user isolation",

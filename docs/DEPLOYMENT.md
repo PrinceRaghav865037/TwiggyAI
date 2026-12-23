@@ -1,132 +1,171 @@
-# Deployment guide and checklist
+# Deployment guide
 
-**Status: nothing is deployed.** This file is the exact procedure. Every checkbox stays unchecked until it has really been done and verified; the README and the submission must not claim a live URL before section 6 is filled in.
+Target: **Supabase** (PostgreSQL) -> **Render** (Express API + MCP server at `/mcp`) -> **Netlify** (Next.js 16 web app).
 
-Target: **Supabase** (PostgreSQL) -> **Render** (Express API + MCP at `/mcp`) -> **Netlify** (Next.js 16 web app).
+**Status: nothing is deployed, no production migration has been run by this guide, and no account has been connected.** Checkboxes stay unchecked until the step has really been done and verified. The README must not claim a live URL before section 7 is filled in.
 
-## 0. What was verified locally, and what cannot be verified until a real deploy
+## Decisions (made by the project owner, 2026-12-23)
 
-| Verified on this machine (2026-12-23) | How |
+| Decision | Value |
 |---|---|
-| The API builds from a **clean checkout with no `.env` and no `node_modules`** using the Render commands below | Copied the tracked files to an empty directory, `npm ci --include=dev`, `NODE_ENV=production npm run build` with `DATABASE_URL`/`DIRECT_URL` unset |
-| The compiled server (`node dist/server.js`, `NODE_ENV=production`) starts, honours `PORT`, answers `/health`, refuses `/mcp` without a token, and applies CORS | `curl` against it; unit tests in `apps/api/tests/deploy-config.test.ts` |
-| A trailing slash or spaces in `CORS_ORIGINS` are tolerated; other origins get no CORS headers; the browser preflight for the streaming chat call succeeds | same |
-| `/api/eval/token` works and the SSE chat stream arrives incrementally from the compiled server | `curl` against it |
-| All 50 MCP Inspector checks pass against the compiled production server (50/50, 2026-12-23) | `npx tsx --env-file=.env scripts/mcp-inspector-check.mts --base-url http://localhost:4030` |
-| The web app builds for production, and a hosted (Netlify) build **fails** if `NEXT_PUBLIC_API_URL` is missing | `next build`, with and without `NETLIFY=true` |
+| Route | Dashboard (no CLI or MCP integration, no tokens shared) |
+| Render | Workspace **Personal**, plan **Free**, service name `twiggy-api` (the URL is `https://<name>.onrender.com`; if the name is taken Render adds a suffix, so copy the URL it shows) |
+| Netlify | Team **Personal**, site name `twiggy-genie` (expected origin `https://twiggy-genie.netlify.app`; confirm in the dashboard, names are first come first served) |
+| Database | The **existing** Supabase project (nothing to migrate or seed) |
 
-| **Not verifiable until deployed** | Why it matters |
+## 1. Facts and evidence
+
+### Verified locally (2026-12-23)
+
+| Claim | Evidence |
 |---|---|
-| Netlify build settings (Package directory / build command) | The docs read say Netlify installs from the repository root and Package directory goes in the UI; they do not give Next.js values for a workspace. `apps/web/netlify.toml` uses a command that works from either directory, but a real build is the only proof. |
-| Render's `TRUST_PROXY=1` giving the real client IP | If Render has two proxy hops, every client shares one rate-limit bucket (300 requests/min for `/api/eval/token`, 30/min for chat). Check after deploying (section 4). |
-| Supabase pooler reachability from Render | Same provider network family, but untested. |
-| Cold start and SSE through Render's proxy | The code sends `X-Accel-Buffering: no` and `Cache-Control: no-transform`; behaviour behind Render is unverified. |
+| The API builds from a **clean checkout** (no `.env`, no `node_modules`, no database variables) with the Render build command | Tracked files copied to an empty folder; `npm ci --include=dev`, then `NODE_ENV=production npm run build` succeeded (Prisma client generated, `tsc` emitted `dist/`) |
+| The **compiled** server (`node dist/server.js`, `NODE_ENV=production`) starts, honours `PORT`, answers `/health`, returns 401 without a token on `/mcp`, applies CORS (trailing slash in `CORS_ORIGINS` tolerated, other origins refused, chat preflight allowed) and streams SSE incrementally | `curl` runs; `apps/api/tests/deploy-config.test.ts` |
+| **All 50 MCP Inspector checks pass against that compiled server** | [`docs/evidence/mcp-check-compiled-server.txt`](evidence/mcp-check-compiled-server.txt) (raw output, exact command, server started with `npm run start -w @twiggy/api`, exit code 0) and [`docs/mcp-verification.json`](mcp-verification.json). Scope: `localhost`, real HTTP, real Supabase database. **Not a deployed URL.** |
+| The web app builds for production; a **Netlify** build without `NEXT_PUBLIC_API_URL` fails on purpose; the configured API URL is inlined and `localhost:4000` is absent from the client bundle | `next build` with and without `NETLIFY=true`; search of `.next/static` |
+| `render.yaml` is syntactically valid YAML with the intended fields | Parsed locally. **Not validated by Render** (`render blueprints validate` was not run: the Render CLI is not installed here) |
 
-## 1. Runtime requirements (answers "does the deployed app need anything else?")
+### Not verifiable until a real deployment
 
-* **No persistent disk.** All state is in PostgreSQL. The order simulator derives status from elapsed time and a timer, so a restart loses nothing.
-* **The dataset is not read at runtime.** `data/twiggy_genie_v1/` is used only by the seed script (and the evaluation harness). The deployed API never opens it. It is in the repository, so it is also present on Render if you want to run the seed from there.
-* **Single instance is enough** and the safest (the in-memory rate limiter is per instance).
-* The agent calls its own `/mcp` over loopback (`http://127.0.0.1:$PORT`, derived from Render's `PORT`); no extra setting.
-* Node 22 (`NODE_VERSION=22` on both platforms).
+| Item | Why it is open |
+|---|---|
+| Netlify build settings | Netlify's docs say the build command runs from the base directory (default: repository root) and that a monorepo site is configured with the **Package directory** (UI only). They give no Next.js value for a workspace layout, so only a real build proves `npm run build -w @twiggy/web`. The accepted form of `NODE_VERSION = "22"` is not shown in the pages read. |
+| `TRUST_PROXY` on Render | Render's documentation (pages read on 2026-12-23) does **not** state how many proxy hops precede the service or which `X-Forwarded-For` entry is the client. Section 5 gives an empirical test instead of a guess. |
+| `devDependencies` during Render's build | Not documented in the pages read, so the build command passes `--include=dev` explicitly. Render sets `NODE_ENV=production` at **runtime** only (per its environment-variable docs). |
+| Streaming through Render's proxy, cold start, Supabase reachability from Render | Untested. The code sends `X-Accel-Buffering: no` and `Cache-Control: no-transform`. |
+
+### Database: completed versus pending (read-only checks, 2026-12-23)
+
+| Item | State |
+|---|---|
+| Prisma schema | `prisma validate`: valid |
+| Migration history | One migration, `20261221181910_init`, applied and finished, none rolled back (`_prisma_migrations`). `prisma migrate status`: "Database schema is up to date!" |
+| Schema versus live database | `prisma migrate diff --from-config-datasource --to-schema`: **no difference** |
+| Seed | Live data equals the raw dataset: 120/120 restaurants, 9/9 closed, 3,000/3,000 dishes, price sum 866,205, prep-minutes sum 55,645; 0 dishes unavailable |
+| Runtime tables | 0 users, 0 orders, 0 confirmations |
+| **Pending** | **Nothing**, *if the deployed API uses this same Supabase project.* A **new** project needs `npm run db:deploy` and `npm run db:seed` (section 2). |
+
+All of the above came from read-only queries against the Supabase project that `.env` points to. No migration, seed or write was run for this guide.
 
 ## 2. Database (Supabase)
 
-Do this **first**, from your machine, because the API needs tables and data before it starts.
-
-- [ ] Optional but advised: rotate the database password (it was typed into a local `.env` during development). Then update the local `.env` too.
-- [ ] Confirm the project is **not paused** (free projects pause after inactivity; unpause before any test window).
-- [ ] In *Project -> Connect* copy both strings. `DATABASE_URL` = **Transaction pooler** (port 6543). `DIRECT_URL` = **Session pooler** (port 5432). Replace `[YOUR-PASSWORD]` **including the brackets**, URL-encode special characters.
-- [ ] Apply migrations to the production database (non-destructive; **this is the first production migration and has not been run**):
+- [x] Decision made: deploy against the **existing** Supabase project, so there is nothing to migrate or seed (the two commands below are only for a *new* project and must **not** be run for this deployment).
+- [ ] Confirm the project is not paused (free projects pause after inactivity; unpause before any test window).
+- [ ] *Optional, advised:* rotate the database password (it was typed into a local `.env`). Update the local `.env` and Render afterwards.
+- [ ] In *Project -> Connect* copy two strings: `DATABASE_URL` = **Transaction pooler** (port 6543); `DIRECT_URL` = **Session pooler** (port 5432). Replace `[YOUR-PASSWORD]` **including the brackets**; URL-encode special characters.
+- [ ] Only for a new project, from your machine (non-destructive; the seed is idempotent):
   ```powershell
-  npm run db:deploy        # prisma migrate deploy, uses DIRECT_URL
-  npm run db:seed          # idempotent import of the official dataset
+  npm run db:deploy
+  npm run db:seed
   ```
-  If your local `.env` already points at this same Supabase project, both commands were effectively already run during development (migration `init` applied, 120 restaurants / 3,000 dishes seeded). `migrate deploy` then reports "No pending migrations".
 - [ ] Verify: 120 restaurants, 3,000 dishes, 0 users, 0 orders.
 
-## 3. Backend + MCP (Render)
+## 3. Runtime requirements
 
-`render.yaml` in the repository root is a Blueprint with all of this filled in (plan `free`, so applying it cannot bill you). You can use it (*New -> Blueprint*) or enter the same values by hand (*New -> Web Service*).
+* **No persistent disk.** All state is in PostgreSQL; the order simulator derives status from elapsed time, so a restart loses nothing.
+* **The dataset is not read at runtime.** `data/twiggy_genie_v1/` is used only by the seed script and the evaluation harness.
+* **One instance** is enough and safest (the rate limiter is in memory, per instance).
+* The agent calls its own `/mcp` over loopback (`http://127.0.0.1:$PORT`, derived from Render's `PORT`): no setting needed.
+* Node 22 on both platforms. Render's default for new services is newer (26.x), so `NODE_VERSION=22` is set explicitly. The root `package.json` declares `"engines": ">=20 <25"`.
 
-| Dashboard setting | Value |
+## 4. Backend + MCP (Render)
+
+`render.yaml` (repository root) contains everything below. Use *New -> Blueprint*, or enter the same values by hand under *New -> Web Service*.
+
+| Setting | Value |
 |---|---|
 | Runtime | Node |
-| Region | **Frankfurt** (nearest to Supabase eu-north-1) |
-| Root directory | *(empty: repository root)* |
+| Region | **Frankfurt** (valid Blueprint value; nearest to Supabase eu-north-1) |
+| Root directory | *(empty = repository root)* |
 | Build command | `npm ci --include=dev && npm run build` |
 | Start command | `npm run start -w @twiggy/api` |
 | Health check path | `/health` |
-| Auto-deploy | off (deploy deliberately) |
-| Plan | `free` sleeps after ~15 min idle: the first request then takes tens of seconds. For the challenge's hidden tests use **Starter (always on)**, or warm the service just before. |
+| Auto-deploy | off (`autoDeployTrigger: "off"`) |
+| Plan | `free` in the file. A free service **spins down after 15 minutes without traffic and takes about a minute to wake**. For the hidden tests either use a paid always-on instance type (pick it in the dashboard; plan IDs are in Render's Blueprint spec) or warm the service just before. |
 
-Environment variables (Render dashboard -> Environment; never in Git):
+Environment variables (Render dashboard; secrets never go in Git):
 
-| Variable | Value | Secret? |
+| Variable | Value | Secret |
 |---|---|---|
 | `NODE_VERSION` | `22` | no |
-| `NODE_ENV` | `production` | no |
-| `PORT` | *do not set: Render injects it* | no |
-| `DATABASE_URL` | Supabase transaction pooler string (6543) | **yes** |
-| `DIRECT_URL` | Supabase session pooler string (5432); only needed if you run Prisma commands from Render | **yes** |
-| `CORS_ORIGINS` | the exact Netlify origin, e.g. `https://your-site.netlify.app` (comma-separate several) | no |
-| `LLM_PROVIDER` / `LLM_BASE_URL` / `LLM_MODEL` | `nvidia` / `https://integrate.api.nvidia.com/v1` / `nvidia/nemotron-3.5-lightning-30b-a3b` | no |
+| `PORT` | *not set: Render injects it* | no |
+| `DATABASE_URL` | Supabase transaction pooler (6543) | **yes** |
+| `DIRECT_URL` | Supabase session pooler (5432); only needed to run Prisma CLI commands from Render | **yes** |
+| `CORS_ORIGINS` | exact Netlify origin, e.g. `https://your-site.netlify.app` (comma-separate several; spaces and trailing slashes are tolerated) | no |
+| `LLM_PROVIDER`, `LLM_BASE_URL`, `LLM_MODEL` | `nvidia`, `https://integrate.api.nvidia.com/v1`, `nvidia/nemotron-3.5-lightning-30b-a3b` | no |
 | `LLM_API_KEY` | your `nvapi-...` key | **yes** |
-| `LLM_MAX_TOKENS` | `1500` (raise to ~3000 if replies come back empty) | no |
+| `LLM_MAX_TOKENS` | `1500` (about 3000 if replies come back empty) | no |
 | `ENABLE_EVAL_TOKEN` | `true` (required by the challenge's tests) | no |
-| `TRUST_PROXY` | `1` (see section 0 and 4) | no |
-| `CONFIRMATION_TTL_SECONDS`, `SIM_STEP_SECONDS`, `AGENT_*`, `LLM_TIMEOUT_MS` | leave unset (defaults 300 / 20 / ... / 60000) | no |
+| `TRUST_PROXY` | `1` initially; see section 5 | no |
+| `CONFIRMATION_TTL_SECONDS`, `SIM_STEP_SECONDS`, `AGENT_*`, `LLM_TIMEOUT_MS`, `ENFORCE_OPEN_HOURS`, `AGENT_MCP_URL` | leave unset (defaults) | no |
 
-On start the server logs, in production only, a warning (names only, never values) if `DATABASE_URL`, `CORS_ORIGINS` or `LLM_API_KEY` is missing.
+In production the server logs a warning (names only, never values) at start if `DATABASE_URL`, `CORS_ORIGINS` or `LLM_API_KEY` is missing.
 
-## 4. Verify the live API (replace `$API`)
+## 5. Verify the live API (replace `$API`)
 
 - [ ] `curl $API/health` returns `{"ok":true,"service":"twiggy-api"}`
 - [ ] `curl -i -X POST $API/mcp` returns `401` with a `WWW-Authenticate` header
 - [ ] `curl -X POST $API/api/eval/token -H "content-type: application/json" -d '{"diet":"veg","allergens":["peanuts"],"city":"Bangalore","budget":500}'` returns `{"token":"..."}`
-- [ ] **`TRUST_PROXY` check.** A single request cannot show which address the server sees. Watch for the symptom instead: with a wrong hop count every client shares one rate-limit bucket, so `429` (code `INVALID_INPUT`, "Too many requests") appears after roughly 300 `/api/eval/token` calls per minute **in total**, not per client. If you see that, or want certainty first, set `TRUST_PROXY` to `2`, redeploy, and compare. The same applies to the 30 per minute chat limit.
-- [ ] `npx tsx --env-file=.env scripts/mcp-inspector-check.mts --base-url $API` (all 50 checks, from your machine; needs `DATABASE_URL` locally because it removes its test users)
+- [ ] `npx tsx --env-file=.env scripts/mcp-inspector-check.mts --base-url $API` (all 50 checks; needs `DATABASE_URL` locally because it removes its test users)
 - [ ] SSE through Render's proxy: `curl -N -X POST $API/api/agent/chat -H "Authorization: Bearer <token>" -H "content-type: application/json" -d '{"messages":[{"role":"user","content":"hello"}]}'` must print `event:` lines **as they happen**, not all at the end.
-- [ ] `npx tsx --env-file=.env scripts/eval.mts --base-url $API --update-readme` (the real deployed numbers; takes a long time)
-- [ ] Render logs: no secrets, no stack traces on normal requests.
+- [ ] `npx tsx --env-file=.env scripts/eval.mts --base-url $API --update-readme` (real deployed numbers; takes a long time)
+- [ ] Render logs show no secrets and no stack traces for normal requests.
 
-## 5. Frontend (Netlify)
+### Deciding `TRUST_PROXY` (do not assume)
 
-Netlify runs Next.js 16 with its own OpenNext adapter automatically (docs: "zero configuration"). **Do not add `@netlify/plugin-nextjs`.** The web app talks to the API directly from the browser (REST and SSE), so no Netlify function is in the request path of the chat stream.
+The rate limiter (eval token 300/min, chat 30/min) keys on `req.ip`. Locally verified Express behaviour:
 
-`apps/web/netlify.toml` already sets `NODE_VERSION=22` and the build command `npm run build -w @twiggy/web`.
+| `TRUST_PROXY` | header `X-Forwarded-For: client` | header `X-Forwarded-For: client, edge` |
+|---|---|---|
+| `1` | `req.ip = client` (correct) | `req.ip = edge` (**all users share one bucket**) |
+| `2` | `req.ip = client` | `req.ip = client` (correct) |
+
+Which case Render produces is not documented in the pages read, so test it once deployed. The chat limit (30/min) is counted per client address **after** authentication, and an invalid body is rejected with `400` **before** any LLM call, so the test needs one token and costs nothing (verified locally: thirty `400`, then `429`; another client address got its own bucket). It creates one throw-away eval user in the production database.
+
+1. Get one token: `$TOKEN = (Invoke-RestMethod -Method Post -Uri $API/api/eval/token -ContentType "application/json" -Body '{"diet":"veg","allergens":[],"city":"Pune","budget":500}').token`
+2. From network A (your PC) send 35 quick requests with an empty body: `1..35 | % { curl.exe -s -o NUL -w "%{http_code} " -X POST $API/api/agent/chat -H "Authorization: Bearer $TOKEN" -H "content-type: application/json" -d "{}" }`. Expect `400` about 30 times, then `429`.
+3. Within the same minute, from network B (a phone on mobile data, same token) send one such request. **`400`** means each client has its own bucket: keep the value. **`429`** means everyone shares a bucket: set `TRUST_PROXY=2`, redeploy, repeat.
+
+Trade-off: with `2` on a platform that really has one hop, a client can forge `X-Forwarded-For` to dodge the rate limit (this limiter is abuse protection, not authentication; every protected route still needs a bearer token).
+
+## 6. Frontend (Netlify)
+
+Netlify runs Next.js 16 through its own OpenNext adapter **automatically** ("zero configuration"; supports Next.js 13.5 and later). **Do not add `@netlify/plugin-nextjs`.** The browser calls the API directly (REST and SSE), so no Netlify function sits in the chat stream's path.
+
+`apps/web/netlify.toml` sets `NODE_VERSION = "22"` and the build command `npm run build -w @twiggy/web` (resolves the workspace by name from the repository root or from `apps/web`).
 
 | Netlify UI setting | Value |
 |---|---|
-| Repository | the GitHub repo (after you approve the push) |
-| **Package directory** | `apps/web` (UI only; not settable in the toml) |
+| Repository | the GitHub repository (only after you approve the push) |
+| **Package directory** | `apps/web` (UI only; cannot be set in the toml) |
 | Base directory | *(empty)* |
-| Build command | taken from `apps/web/netlify.toml` |
-| Publish directory | *(leave empty: the adapter sets it)* |
-| Environment variable (Builds scope) | `NEXT_PUBLIC_API_URL` = the Render URL, **no trailing slash**. Public by design: never put a secret in a `NEXT_PUBLIC_*` variable. |
+| Build command | from `apps/web/netlify.toml` |
+| Publish directory | *(empty: the adapter sets it)* |
+| Environment variable, **Builds** scope | `NEXT_PUBLIC_API_URL` = the Render URL, **no trailing slash**. Public by design: never put a secret in a `NEXT_PUBLIC_*` variable. |
 
-* `NEXT_PUBLIC_API_URL` is **inlined at build time**. Changing it requires a new build. A Netlify build without it **fails on purpose** (see `apps/web/next.config.mjs`) instead of shipping a site that calls `localhost`.
-- [ ] After the first deploy, set Render's `CORS_ORIGINS` to the real Netlify origin and redeploy/restart the API. **Order matters:** the API URL is needed for the Netlify build, the Netlify URL is needed for CORS.
-- [ ] Deploy previews have different origins; either add them to `CORS_ORIGINS` or test only on the production URL.
+* `NEXT_PUBLIC_API_URL` is **inlined at build time**; changing it needs a new build. A Netlify build without it **fails on purpose** (`apps/web/next.config.mjs`) rather than shipping a site that calls `localhost`.
+* **Order:** the Render URL is needed for the Netlify build; the Netlify URL is then needed for Render's `CORS_ORIGINS` (restart the API after setting it).
+- [ ] Netlify deploy previews have different origins: add them to `CORS_ORIGINS` or test only the production URL.
 - [ ] **Incognito test:** register, Explore, ask Genie, add, preview, confirm, My Orders timeline, cancel.
 - [ ] Settings shows the live `/mcp` URL and can generate an MCP token.
 
-## 6. Record the facts here once they are true
+## 7. Record the facts here once they are true
 
 | Item | Value | Verified on |
 |---|---|---|
 | API URL | _not deployed_ | |
 | MCP URL | _not deployed_ | |
 | Web URL | _not deployed_ | |
-| `mcp:check` against the live URL | _not run_ | |
+| Production database | existing Supabase project (decision 2026-12-23); migration and seed already applied, see section 1 | 2026-12-23 (read-only checks) |
+| `mcp-inspector-check` against the live URL | _not run_ | |
 | Live evaluation run | _not run_ | |
 | `TRUST_PROXY` value that works | _unknown_ | |
 
-## 7. Pre-submission
+## 8. Pre-submission
 
-- [ ] GitHub repository is public and contains no `.env`, key, token or DB host (search the history, not just the tree).
+- [ ] GitHub repository is public and contains no `.env`, key, token or database host (search the history, not just the tree).
 - [ ] `.env.example` has placeholders only.
-- [ ] README states the real live URLs and real numbers from the live run.
+- [ ] README states the real live URLs and the real numbers from the live run.
 - [ ] The 8 tool names and `POST /api/eval/token` match the brief exactly.
 - [ ] `docs/mcp-verification.json` regenerated against the live URL.
 - [ ] Walkthrough rehearsed (outline below).
@@ -135,7 +174,7 @@ Netlify runs Next.js 16 with its own OpenNext adapter automatically (docs: "zero
 
 1. **The problem and the one rule** (2 min): the model is never trusted; rules live in backend code.
 2. **Architecture** (3 min): `ARCHITECTURE.md` system diagram; REST and MCP share `services/`.
-3. **Live demo** (5 min): profile with a peanut allergy and veg diet; ask Genie; tool trace; preview; explicit confirm; tracking and cancel.
+3. **Live demo** (5 min): peanut allergy and veg diet; ask Genie; tool trace; preview; explicit confirm; tracking and cancel.
 4. **Confirmation security** (3 min): sequence diagram; the atomic consume; tests for expiry, reuse, cart change, other user, races.
 5. **Guardrails and prompt injection** (3 min): eligibility function, each layer calling it, the 8 injected restaurants, plain-text rendering.
 6. **MCP from an external client** (2 min): Inspector against `/mcp`, auth failures, the 8 tools.

@@ -7,16 +7,16 @@ services:
     runtime: node
     # Closest Render region to the Supabase project (eu-north-1, Stockholm). Every request makes several DB round trips.
     region: frankfurt
-    # "free" sleeps after ~15 min idle (first request then takes tens of seconds). Use "starter" for an always-on service.
+    # "free" spins down after 15 min without traffic and takes about a minute to wake. For an always-on service pick a paid
+    # instance type from the Render dashboard (plan IDs are listed in Render's Blueprint spec) before relying on it for tests.
     plan: free
-    # --include=dev: the build needs typescript and prisma (devDependencies) even when NODE_ENV=production.
+    # --include=dev: the build needs typescript and prisma (devDependencies), so do not depend on npm's NODE_ENV-based default.
     buildCommand: npm ci --include=dev && npm run build
     startCommand: npm run start -w @twiggy/api
     healthCheckPath: /health
-    autoDeploy: false
+    autoDeployTrigger: "off"   # replaces the deprecated autoDeploy: false
     envVars:
       - { key: NODE_VERSION, value: "22" }
-      - { key: NODE_ENV, value: production }
       # PORT is injected by Render (default 10000); the app reads it, and the agent's loopback /mcp URL follows it.
       - { key: DATABASE_URL, sync: false }        # Supabase TRANSACTION pooler, port 6543
       - { key: DIRECT_URL, sync: false }          # Supabase SESSION pooler, port 5432 (only needed if you run prisma from this service)

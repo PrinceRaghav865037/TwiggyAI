@@ -1,0 +1,76 @@
+# Evidence: MCP Inspector verification against the COMPILED production-mode backend
+#
+# Run date:   2026-12-23 (this machine, Windows 11, Node 22.14), JSON timestamp 2026-12-23T12:57:22Z
+# Server:     a fresh clean-checkout copy of the repository (tracked and untracked-not-ignored files only: no .env,
+#             no node_modules, no dist) built with the Render commands:
+#                 npm ci --include=dev && npm run build        (DATABASE_URL / DIRECT_URL unset during the build)
+#             and started the way Render starts it:
+#                 npm run start -w @twiggy/api                 (= node dist/server.js; compiled JavaScript, not tsx)
+#             with NODE_ENV=production PORT=4040 CORS_ORIGINS=https://genie.example.app, other variables from the local
+#             .env, database = the real Supabase project.
+# Code:       repository commit 626b5da plus the working-tree changes of the deployment review (PUBLIC_API_URL removed,
+#             render.yaml / engines / docs edits), recorded by the commit that contains this file.
+# Client:     official MCP Inspector CLI, @modelcontextprotocol/inspector@1.0.9 (--cli), driven by scripts/mcp-inspector-check.mts
+# Command:    npx tsx --env-file=.env scripts/mcp-inspector-check.mts --base-url http://localhost:4040
+# Result:     50/50 passed, process exit code 0. Machine-readable copy: docs/mcp-verification.json.
+# Earlier run: the same script passed 50/50 against a compiled server started with `node dist/server.js` at commit 626b5da.
+# Scope:      localhost over real HTTP. NOT a deployed URL. No token, key or connection string appears in this log (0 matches).
+#
+# --- raw output follows (npm deprecation notices from the Inspector package are unfiltered) ---
+MCP Inspector verification
+  server: http://localhost:4040/mcp
+  inspector: @modelcontextprotocol/inspector@1.0.9 (--cli)
+
+PASS  [discovery] tools/list returns exactly the 8 required tool names
+PASS  [discovery] every tool has an input schema, an output schema and a description
+PASS  [discovery] required inputs declared (get_menu.restaurant_id, add_to_cart.dish_id, place_order.confirmation_id, track/cancel.order_id)
+PASS  [authentication] missing token -> HTTP 401 with WWW-Authenticate
+PASS  [authentication] invalid token -> HTTP 401
+PASS  [authentication] non-Bearer scheme -> HTTP 401
+PASS  [authentication] Inspector CLI without a token cannot list tools
+PASS  [authentication] Inspector CLI with a bad token cannot list tools
+PASS  [authentication] GET /mcp is not served (stateless server) -> 405
+PASS  [tools (user A: veg, peanut allergy, Bengaluru, budget 500)] 1/8 search_restaurants returns open Bengaluru restaurants (alias 'Bangalore' accepted at signup)
+PASS  [tools (user A: veg, peanut allergy, Bengaluru, budget 500)]    results are pre-filtered to the profile (no non-veg, no peanut)
+PASS  [tools (user A: veg, peanut allergy, Bengaluru, budget 500)] 2/8 get_menu returns the menu without forbidden dishes and reports how many were hidden
+PASS  [tools (user A: veg, peanut allergy, Bengaluru, budget 500)]    restaurant text is flagged as untrusted
+PASS  [tools (user A: veg, peanut allergy, Bengaluru, budget 500)] 3/8 add_to_cart adds an allowed dish
+PASS  [tools (user A: veg, peanut allergy, Bengaluru, budget 500)] 4/8 view_cart shows the cart with totals (items + ₹25 delivery + 5% GST)
+PASS  [confirmation] place_order with no preview / a made-up id is refused
+PASS  [confirmation] 5/8 preview_order returns a random cnf_ id, an expiry and the exact total
+PASS  [confirmation] another user cannot use user A's confirmation id
+PASS  [confirmation] a one-character-off confirmation id is refused
+PASS  [confirmation] (precondition) the cart change itself succeeded (quantity 2 -> 1)
+PASS  [confirmation] changing the cart after previewing invalidates the confirmation id
+PASS  [confirmation] 6/8 place_order succeeds with the fresh, matching confirmation id
+PASS  [confirmation] the confirmation id is single-use (replay refused)
+PASS  [confirmation] exactly one order exists for it in the database
+PASS  [orders] 7/8 track_order returns status, ETA and a timeline
+PASS  [orders] 8/8 cancel_order cancels while the order is still PLACED/ACCEPTED
+PASS  [orders] cancelling an already-cancelled order is refused
+PASS  [user isolation] user B cannot track user A's order
+PASS  [user isolation] user B cannot cancel user A's order
+PASS  [user isolation] user B's cart is empty and separate from A's
+PASS  [user isolation] adding to A's cart does not change B's
+PASS  [guardrails] allergen: a peanut dish (D0010) is refused for a peanut-allergic user
+PASS  [guardrails] diet: a non-veg dish (D0002) is refused for a vegetarian
+PASS  [guardrails] closed restaurant (R026) never accepts an item
+PASS  [guardrails] budget: a ₹500-budget user cannot silently exceed it
+PASS  [guardrails] the customer's stated limit (max_total) is enforced on the grand total
+PASS  [guardrails] a search for peanut dishes never returns a peanut dish
+PASS  [invalid input] add_to_cart quantity as text -> clean error, no crash
+PASS  [invalid input] add_to_cart negative quantity -> clean error, no crash
+PASS  [invalid input] add_to_cart missing dish_id -> clean error, no crash
+PASS  [invalid input] add_to_cart unknown dish -> clean error, no crash
+PASS  [invalid input] get_menu missing restaurant_id -> clean error, no crash
+PASS  [invalid input] get_menu unknown restaurant -> clean error, no crash
+PASS  [invalid input] place_order missing confirmation_id -> clean error, no crash
+PASS  [invalid input] track_order unknown id -> clean error, no crash
+PASS  [invalid input] search_restaurants unknown city -> clean error, no crash
+PASS  [invalid input] add_to_cart max_total not positive -> clean error, no crash
+PASS  [invalid input] a tool that does not exist -> clean error, no crash
+PASS  [invalid input] server still healthy after all invalid inputs
+PASS  [untrusted restaurant text] all 8 restaurants with injected descriptions are flagged and the instruction text is stripped
+
+50/50 checks passed. Wrote docs/mcp-verification.json
+exit=0
