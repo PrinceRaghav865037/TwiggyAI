@@ -1,0 +1,11 @@
+# Netlify settings for the Genie web app (Next.js 16).
+# Netlify runs Next.js through its OpenNext adapter automatically: do NOT add @netlify/plugin-nextjs.
+# In the Netlify UI set "Package directory" to apps/web (it cannot be set in this file).
+# NEXT_PUBLIC_API_URL must be set in Site configuration -> Environment variables (build scope):
+# it is inlined into the browser bundle at build time, and next.config.mjs fails the build if it is missing.
+[build]
+  # Works from the repository root or from apps/web (npm resolves the workspace by name).
+  command = "npm run build -w @twiggy/web"
+
+[build.environment]
+  NODE_VERSION = "22"

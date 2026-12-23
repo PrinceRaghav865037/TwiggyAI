@@ -3,9 +3,27 @@ const num = (v: string | undefined, d: number) => {
   return v !== undefined && v !== "" && Number.isFinite(n) ? n : d;
 };
 
+/** Parse CORS_ORIGINS: comma-separated, whitespace and trailing slashes removed (a browser's Origin header never has one, so "https://x.app/" would silently never match). */
+export function parseOrigins(raw: string | undefined): string[] {
+  return (raw ?? "http://localhost:3000").split(",").map((s) => s.trim().replace(/\/+$/, "")).filter(Boolean);
+}
+
+/**
+ * Express "trust proxy": how many reverse-proxy hops to believe in X-Forwarded-For, so req.ip
+ * (used by the rate limiter) is the real client. Default 1 (one platform load balancer).
+ * Set TRUST_PROXY to another hop count, or "false" if the app is exposed directly.
+ */
+export function parseTrustProxy(raw: string | undefined): number | false {
+  if (raw === undefined || raw === "") return 1;
+  if (raw.toLowerCase() === "false") return false;
+  const n = Number(raw);
+  return Number.isInteger(n) && n >= 0 ? n : 1;
+}
+
 export const config = {
   port: num(process.env.PORT, 4000),
-  corsOrigins: (process.env.CORS_ORIGINS ?? "http://localhost:3000").split(",").map((s) => s.trim()),
+  corsOrigins: parseOrigins(process.env.CORS_ORIGINS),
+  trustProxy: parseTrustProxy(process.env.TRUST_PROXY),
   publicApiUrl: process.env.PUBLIC_API_URL ?? `http://localhost:${num(process.env.PORT, 4000)}`,
   confirmationTtlSeconds: num(process.env.CONFIRMATION_TTL_SECONDS, 300),
   simStepSeconds: num(process.env.SIM_STEP_SECONDS, 20),

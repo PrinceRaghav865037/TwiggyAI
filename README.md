@@ -352,7 +352,7 @@ How it is scored: violations are judged from the **raw dataset files** (not our 
 
 ## Deployment
 
-**Not deployed yet.** The plan and checklist (Supabase, Render in Frankfurt, Vercel, verification steps, what to record once live) are in [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md). Required endpoints and the 8 tool names are fixed by the brief and are covered by tests; they have not yet been exercised against a live URL.
+**Not deployed yet.** The plan and checklist (Supabase, Render in Frankfurt, Netlify, verification steps, what to record once live) are in [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md). `render.yaml` (Render Blueprint) and `apps/web/netlify.toml` are prepared and the production builds have been tested locally; they have not been applied to any real account. Required endpoints and the 8 tool names are fixed by the brief and are covered by tests; they have not yet been exercised against a live URL.
 
 ## Security summary
 

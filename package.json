@@ -8,7 +8,7 @@
   "scripts": {
     "dev:api": "npm run dev -w @twiggy/api",
     "dev:web": "npm run dev -w @twiggy/web",
-    "build": "npm run build -w @twiggy/shared && npm run build -w @twiggy/api",
+    "build": "npm run build -w @twiggy/api",
     "db:generate": "npm run db:generate -w @twiggy/api",
     "db:migrate": "npm run db:migrate -w @twiggy/api",
     "db:deploy": "npm run db:deploy -w @twiggy/api",
