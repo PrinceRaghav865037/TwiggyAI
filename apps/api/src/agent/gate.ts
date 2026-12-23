@@ -104,5 +104,11 @@ export function checkToolCall(tool: string, args: Record<string, unknown>, trans
       if (!approvedSince(ev, refused.i)) return block(`Ask the user for explicit permission first (${flag}), then retry.`);
     }
   }
+  // Previewing over the customer's stated limit also needs their consent after the server refused.
+  if (tool === "preview_order" && args.allow_over_budget === true) {
+    const refused = lastTool(ev, (e) => (e.name === "preview_order" || e.name === "add_to_cart") && e.code === "BUDGET_EXCEEDED");
+    if (!refused) return block("allow_over_budget may only be used after the server refused the request and the user agreed.");
+    if (!approvedSince(ev, refused.i)) return block("Ask the user for explicit permission to exceed their limit first, then retry.");
+  }
   return allow;
 }

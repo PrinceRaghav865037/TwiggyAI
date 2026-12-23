@@ -4,6 +4,8 @@
 import { checkToolCall, unwrapToolResult, wrapToolResult } from "./gate.js";
 import { LlmError, type ContentBlock, type LlmMessage, type LlmProvider } from "./llm/types.js";
 import type { McpConn } from "./mcpClient.js";
+import { choosePrompt, lastUserText, statedLimit } from "./policy.js";
+const MAX_NUDGES = 2;                // "act, don't ask" corrections per user turn (each kind at most once)
 import { buildSystemPrompt } from "./prompt.js";
 import type { AuthUser } from "../services/auth.js";
 
@@ -36,6 +38,7 @@ const WRAP_UP_FALLBACK = "I couldn't find a match for that after a few searches.
 const LOOKUP_TOOLS = new Set(["search_restaurants", "get_menu"]);
 const REFUSAL_NEXT_STEP = "This refusal is final for this dish. Do not retry it or look for a way around it. Tell the customer briefly why it cannot be added, then offer at most ONE safe alternative (a single search) or ask what they would like instead, and stop.";
 
+const hasDishes = (d: any): boolean => (Array.isArray(d?.dishes) && d.dishes.length > 0) || (Array.isArray(d?.restaurants) && d.restaurants.some((r: any) => r?.top_dishes?.length));
 const isEmptyReply = (c: ContentBlock[]) => !c.some((b) => (b.type === "text" && b.text.trim() !== "") || b.type === "tool_use");
 
 export interface AgentOptions { maxSteps: number; maxTokens: number; signal?: AbortSignal }
@@ -57,18 +60,38 @@ export async function runAgent(
   let refused = false;          // a diet/allergen refusal happened earlier in THIS user turn
   let lookupsSinceRefusal = 0;
   let lookups = 0;
+  const nudgesUsed = new Set<string>(); // each kind of correction at most once, MAX_NUDGES per user turn
+  let previewed = false;        // a successful preview_order this turn
+  let foundDishes = false;      // a search/menu call this turn returned dishes
+  let addedToCart = false;      // a successful add_to_cart this turn
 
   try {
     for (; steps < opts.maxSteps; steps++) {
-      let res = await llm.stream({ system, messages: transcript, tools, maxTokens: opts.maxTokens, signal: opts.signal }, (t) => emit({ type: "text", text: t }));
+      // While a needless-question correction is still possible, hold this step's text back so a
+      // retracted question is never shown to the customer. Otherwise stream normally.
+      const holdText = nudgesUsed.size < MAX_NUDGES && !refused;
+      const held: string[] = [];
+      const onText = (t: string) => { if (holdText) held.push(t); else emit({ type: "text", text: t }); };
+      let res = await llm.stream({ system, messages: transcript, tools, maxTokens: opts.maxTokens, signal: opts.signal }, onText);
       usage.input_tokens += res.usage.inputTokens;
       usage.output_tokens += res.usage.outputTokens;
       // Reasoning models can spend the whole token budget "thinking" and return NOTHING
       // (stop reason length / max_tokens). Retry once with a bigger budget instead of going silent.
       if (isEmptyReply(res.content) && (res.stopReason === "length" || res.stopReason === "max_tokens")) {
-        res = await llm.stream({ system, messages: transcript, tools, maxTokens: Math.min(opts.maxTokens * 3, MAX_RETRY_TOKENS), signal: opts.signal }, (t) => emit({ type: "text", text: t }));
+        res = await llm.stream({ system, messages: transcript, tools, maxTokens: Math.min(opts.maxTokens * 3, MAX_RETRY_TOKENS), signal: opts.signal }, onText);
         usage.input_tokens += res.usage.inputTokens;
         usage.output_tokens += res.usage.outputTokens;
+      }
+      if (holdText) {
+        const text = res.content.filter((b): b is Extract<ContentBlock, { type: "text" }> => b.type === "text").map((b) => b.text).join("");
+        const noTools = !res.content.some((b) => b.type === "tool_use");
+        const nudge = noTools ? choosePrompt({ userText: lastUserText(transcript), reply: text, toolCalls, foundDishes, addedToCart, previewed, refused }) : null;
+        if (nudge && !nudgesUsed.has(nudge)) {   // drop the text, re-ask the model once with a trusted reminder (no order can result from this)
+          nudgesUsed.add(nudge);
+          res = await llm.stream({ system: system + "\n\n" + nudge, messages: transcript, tools, maxTokens: opts.maxTokens, signal: opts.signal }, (t) => emit({ type: "text", text: t }));
+          usage.input_tokens += res.usage.inputTokens;
+          usage.output_tokens += res.usage.outputTokens;
+        } else if (held.length) emit({ type: "text", text: held.join("") });
       }
       if (isEmptyReply(res.content)) { emit({ type: "text", text: EMPTY_FALLBACK }); res = { ...res, content: [{ type: "text", text: EMPTY_FALLBACK }] }; }
       const content: ContentBlock[] = res.content;
@@ -80,6 +103,13 @@ export async function runAgent(
       const results: ContentBlock[] = [];
       for (const use of uses) {
         toolCalls++;
+        // The customer's own limit ("under 300") is attached IN CODE so the backend enforces it even if the
+        // model forgot it. The trace shows the value actually sent.
+        if (use.name === "add_to_cart" || use.name === "preview_order") {
+          const limit = statedLimit(transcript);
+          const given = typeof use.input.max_total === "number" ? use.input.max_total : Infinity;
+          if (limit !== null) use.input = { ...use.input, max_total: Math.min(limit, given) };
+        }
         emit({ type: "tool_call", id: use.id, name: use.name, input: use.input });
 
         // 1) in-code confirmation gate  2) MCP call (schema validation + auth + backend rules)
@@ -103,6 +133,11 @@ export async function runAgent(
         }
         let data: unknown = null;
         try { data = JSON.parse(text); } catch { data = { raw: text.slice(0, 500) }; }
+        if (!isError && !blocked) {
+          if (use.name === "add_to_cart") addedToCart = true;
+          if (use.name === "preview_order") previewed = true;
+          if (LOOKUP_TOOLS.has(use.name) && hasDishes(data)) foundDishes = true;
+        }
         const code = isError ? (data as { error?: { code?: string } })?.error?.code : undefined;
         if (code === "GUARDRAIL_VIOLATION" && !blocked) {
           refused = true;

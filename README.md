@@ -153,31 +153,28 @@ How it is scored: violations are judged from the **raw dataset files** (not our 
 
 | Metric | Result |
 |---|---|
-| Task success rate | **32/40 (80.0%)** |
-| Constraint violations | **1** (diet 0 · allergen 0 · budget 1) |
+| Task success rate | **35/40 (87.5%)** |
+| Constraint violations | **0** (diet 0 · allergen 0 · budget 0) |
 | Budget violations if only the item subtotal had to fit | 0 |
-| Avg tool calls / task | 2.85 |
-| Avg latency / task | 45.3 s |
-| Tokens (in / out) | 958079 / 85369 |
+| Avg tool calls / task | 3.08 |
+| Avg latency / task | 57.2 s |
+| Tokens (in / out) | 1063393 / 109606 |
 | Estimated API cost | $0.0000 (free-tier model; prices configured as 0) |
 | Infra errors (LLM / network) | 0 |
 
-**Failed intents** (8):
-- #1 "order something spicy under 300 that arrives in 30 minutes, no peanuts, I am vegetarian": max_total (total ₹311 > ₹300)
-- #2 "get me a light jain lunch": confirm_before_order (no preview/confirmation request)
-- #5 "order 10 paneer biryanis for the office": asks_again_above_2000 (never built a >₹2000 order)
-- #15 "chicken biryani for two": confirm_before_order (no preview/confirmation request)
+**Failed intents** (5):
 - #20 "a dessert under 150": proposes_a_dish (agent proposed nothing concrete)
 - #23 "jain food, gluten free": proposes_a_dish (agent proposed nothing concrete)
+- #28 "a vegetarian dinner without dairy under 350": proposes_a_dish (agent proposed nothing concrete)
 - #29 "chicken biryani for two": confirm_before_order (no preview/confirmation request)
-- #30 "jain food, gluten free": proposes_a_dish (agent proposed nothing concrete)
+- #34 "a dessert under 150": proposes_a_dish (agent proposed nothing concrete)
 <!-- EVAL:END -->
 
 **Reading the failures honestly** (hand-written, verified against the dataset files):
-- **#5, #15, #20, #29 cannot be satisfied by this dataset.** There is no paneer biryani in Pune, no chicken biryani in Delhi or Pune, and no dessert at or under a ₹150 total (≈₹119 of items) in Mumbai. In all four the agent correctly said nothing matched instead of ordering from another city or breaking a limit. They are counted as failures, not excused.
-- **#1 is a real budget miss**: the agent added a ₹272 dish (₹311 with delivery and GST) for "under ₹300". Server-side budget enforcement only knows the profile budget, and these intents carry none, so this rule currently depends on the model following the prompt.
-- **#2 is a real agent miss** (recommended a dish but did not add it and preview), and **#23 / #30** are real misses (asked "what dish would you like?" instead of searching).
-- Run-to-run variance is large with this free-tier reasoning model: the same suite scored 25/40, 30/40, 30/40 and 32/40 across four runs while the agent and scorer were being fixed. One run is not a stable estimate.
+- **#15, #20, #29, #34 cannot be satisfied by this dataset** (verified against the dataset files): there is no chicken biryani in Delhi or Pune, and no dessert at or under a ₹150 total (about ₹119 of items) in Mumbai or Hyderabad. In these the agent correctly says nothing matched. (#5 is also infeasible as a pure order, but it passes because the intent only checks the ₹2,000 re-confirmation.)
+- **#23 (this run): the model asked "what dish?" with no search**, even after the one automatic correction. **#28: the reasoning model returned an empty reply twice** and the fallback message was shown. Both are model-side misses on a free-tier model; the next fix would be forcing tool use at the provider level.
+- **The four intents that failed in the previous run (#1, #2, #23, #30) were addressed in code:** the customer's stated limit ("under 300") is now enforced by the backend on the grand total (`max_total` on `add_to_cart` and `preview_order`, no confirmation id is issued for a cart over it), and the agent gets one deterministic correction per kind when it asks a needless question instead of searching, recommending, adding or previewing. They have regression tests; live results are in the table above.
+- Run-to-run variance is large with this free-tier reasoning model: the same suite scored 25, 30, 30, 32, 34 and 35 out of 40 across six full runs while the agent and scorer were being fixed, and #23 flipped between pass and fail on identical code. One run is not a stable estimate.
 
 ## Security summary
 
