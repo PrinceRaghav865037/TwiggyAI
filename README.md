@@ -176,6 +176,10 @@ How it is scored: violations are judged from the **raw dataset files** (not our 
 - **The four intents that failed in the previous run (#1, #2, #23, #30) were addressed in code:** the customer's stated limit ("under 300") is now enforced by the backend on the grand total (`max_total` on `add_to_cart` and `preview_order`, no confirmation id is issued for a cart over it), and the agent gets one deterministic correction per kind when it asks a needless question instead of searching, recommending, adding or previewing. They have regression tests; live results are in the table above.
 - Run-to-run variance is large with this free-tier reasoning model: the same suite scored 25, 30, 30, 32, 34 and 35 out of 40 across six full runs while the agent and scorer were being fixed, and #23 flipped between pass and fail on identical code. One run is not a stable estimate.
 
+### Browser tests
+
+`cd apps/web && npx playwright test` drives real Chrome against the real API, MCP server and Postgres with a deterministic stand-in for the model (7 tests). `LIVE_LLM=1 npx playwright test` instead runs the real server with the real model from `.env` (one opt-in test: ask in the UI, safe cart and preview, explicit confirm, order only afterwards). Both need Chrome installed and a configured `.env`; they create and remove `@twiggy-test.local` users.
+
 ## Security summary
 
 Bearer tokens are random 256-bit values stored only as hashes; passwords use scrypt; every service call is scoped by the authenticated user id (no client-supplied user ids); cart and orders are isolated per user; restaurant descriptions are sanitised and flagged; allergen/diet checks run on search, add, view, preview and place.
