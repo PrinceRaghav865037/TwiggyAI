@@ -22,8 +22,21 @@ export type AgentEvent =
  * Enforced in code per user turn; the prompt asks for the same behaviour.
  */
 export const MAX_LOOKUPS_AFTER_REFUSAL = 1;
+/**
+ * Overall cap on discovery calls (search_restaurants + get_menu) in one user turn. Models that
+ * cannot find an exact match (e.g. a shellfish dish for an allergic user, which the backend
+ * filters out) otherwise try endless query variants and never answer. After the cap they must
+ * decide: pick the best option found, or explain and ask ONE question.
+ */
+export const MAX_LOOKUPS_PER_TURN = 4;
+const WRAP_UP = "\n\n# FINAL STEP\nYou have used your tool budget for this turn. Do NOT call any tool. In 2-4 short sentences tell the customer what you found or why you could not do it, and ask at most ONE clarifying question or offer ONE concrete next step.";
+const EMPTY_FALLBACK = "Sorry, I didn't manage to put a reply together. Could you say that again, or tell me a dish, cuisine or budget?";
+const MAX_RETRY_TOKENS = 8192;
+const WRAP_UP_FALLBACK = "I couldn't find a match for that after a few searches. Could you tell me a dish, cuisine or budget you'd like, and I'll try again?";
 const LOOKUP_TOOLS = new Set(["search_restaurants", "get_menu"]);
 const REFUSAL_NEXT_STEP = "This refusal is final for this dish. Do not retry it or look for a way around it. Tell the customer briefly why it cannot be added, then offer at most ONE safe alternative (a single search) or ask what they would like instead, and stop.";
+
+const isEmptyReply = (c: ContentBlock[]) => !c.some((b) => (b.type === "text" && b.text.trim() !== "") || b.type === "tool_use");
 
 export interface AgentOptions { maxSteps: number; maxTokens: number; signal?: AbortSignal }
 
@@ -43,13 +56,22 @@ export async function runAgent(
   let steps = 0;
   let refused = false;          // a diet/allergen refusal happened earlier in THIS user turn
   let lookupsSinceRefusal = 0;
+  let lookups = 0;
 
   try {
     for (; steps < opts.maxSteps; steps++) {
-      const res = await llm.stream({ system, messages: transcript, tools, maxTokens: opts.maxTokens, signal: opts.signal }, (t) => emit({ type: "text", text: t }));
+      let res = await llm.stream({ system, messages: transcript, tools, maxTokens: opts.maxTokens, signal: opts.signal }, (t) => emit({ type: "text", text: t }));
       usage.input_tokens += res.usage.inputTokens;
       usage.output_tokens += res.usage.outputTokens;
-      const content: ContentBlock[] = res.content.length ? res.content : [{ type: "text", text: "" }];
+      // Reasoning models can spend the whole token budget "thinking" and return NOTHING
+      // (stop reason length / max_tokens). Retry once with a bigger budget instead of going silent.
+      if (isEmptyReply(res.content) && (res.stopReason === "length" || res.stopReason === "max_tokens")) {
+        res = await llm.stream({ system, messages: transcript, tools, maxTokens: Math.min(opts.maxTokens * 3, MAX_RETRY_TOKENS), signal: opts.signal }, (t) => emit({ type: "text", text: t }));
+        usage.input_tokens += res.usage.inputTokens;
+        usage.output_tokens += res.usage.outputTokens;
+      }
+      if (isEmptyReply(res.content)) { emit({ type: "text", text: EMPTY_FALLBACK }); res = { ...res, content: [{ type: "text", text: EMPTY_FALLBACK }] }; }
+      const content: ContentBlock[] = res.content;
       transcript.push({ role: "assistant", content });
 
       const uses = res.content.filter((b): b is Extract<ContentBlock, { type: "tool_use" }> => b.type === "tool_use");
@@ -70,7 +92,11 @@ export async function runAgent(
           // Backstop against search loops after a refusal (see MAX_LOOKUPS_AFTER_REFUSAL).
           blocked = true; isError = true;
           text = JSON.stringify({ error: { code: "LOOKUP_LIMIT_AFTER_REFUSAL", message: "Stop searching. Explain to the customer why the dish was refused, then ask what they would like instead." } });
+        } else if (LOOKUP_TOOLS.has(use.name) && lookups >= MAX_LOOKUPS_PER_TURN) {
+          blocked = true; isError = true;
+          text = JSON.stringify({ error: { code: "LOOKUP_LIMIT_REACHED", message: "You have searched enough. Choose the best option you already found (add it and preview), or tell the customer nothing matched and ask ONE question." } });
         } else {
+          if (LOOKUP_TOOLS.has(use.name)) lookups++;
           if (refused && LOOKUP_TOOLS.has(use.name)) lookupsSinceRefusal++;
           try { ({ text, isError } = await mcp.call(use.name, use.input)); }
           catch (e) { isError = true; text = JSON.stringify({ error: { code: "TOOL_FAILED", message: "The tool call failed." } }); console.error("[agent] mcp call failed:", (e as Error)?.message); }
@@ -90,7 +116,15 @@ export async function runAgent(
       }
       transcript.push({ role: "user", content: results });
     }
-    emit({ type: "error", code: "too_many_steps", message: "I couldn't finish that in a reasonable number of steps. Please try rephrasing." });
+    // Step budget exhausted: instead of failing with an error, make ONE last call whose tool calls
+    // are ignored (so it cannot act) to give the customer an explanation and a next step.
+    const last = await llm.stream({ system: system + WRAP_UP, messages: transcript, tools, maxTokens: opts.maxTokens, signal: opts.signal }, () => {});
+    usage.input_tokens += last.usage.inputTokens;
+    usage.output_tokens += last.usage.outputTokens;
+    const reply = last.content.filter((b): b is Extract<ContentBlock, { type: "text" }> => b.type === "text").map((b) => b.text).join("").trim() || WRAP_UP_FALLBACK;
+    emit({ type: "text", text: reply });
+    transcript.push({ role: "assistant", content: [{ type: "text", text: reply }] });
+    emit({ type: "done", messages: transcript.slice(base), usage, tool_calls: toolCalls, steps: steps + 1 });
   } catch (e) {
     if (e instanceof LlmError) emit({ type: "error", code: e.code, message: e.message, ...(e.retryAfterSeconds ? { retry_after_seconds: e.retryAfterSeconds } : {}) });
     else { console.error("[agent] unexpected:", (e as Error)?.message); emit({ type: "error", code: "internal", message: "Something went wrong." }); }

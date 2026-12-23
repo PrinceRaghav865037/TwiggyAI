@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { MAX_LOOKUPS_AFTER_REFUSAL, runAgent, type AgentEvent } from "../../src/agent/agent.js";
+import { MAX_LOOKUPS_AFTER_REFUSAL, MAX_LOOKUPS_PER_TURN, runAgent, type AgentEvent } from "../../src/agent/agent.js";
 import { TOOL_DATA_HEADER } from "../../src/agent/gate.js";
 import { buildSystemPrompt } from "../../src/agent/prompt.js";
 import { LlmError } from "../../src/agent/llm/types.js";
@@ -96,13 +96,46 @@ describe("agent loop", () => {
     expect(ev.at(-1)!.type).toBe("done");
   });
 
-  it("caps model<->tool loops (no runaway spend)", async () => {
-    const llm = new ScriptedLlm([() => ({ tools: [{ name: "view_cart", input: {} }] })]); // loops forever
+  it("caps model<->tool loops (no runaway spend) and still ANSWERS the user instead of failing", async () => {
+    const llm = new ScriptedLlm([
+      () => ({ tools: [{ name: "view_cart", input: {} }] }),                    // loops forever...
+      () => ({ tools: [{ name: "view_cart", input: {} }] }),
+      () => ({ tools: [{ name: "view_cart", input: {} }] }),
+      () => ({ text: "I've checked your cart: it's empty. What would you like to order?" }), // ...until the wrap-up call
+    ]);
     const ev = await run(llm, new FakeMcp(), [U("hi")], { maxSteps: 3, maxTokens: 10 });
-    expect(llm.requests).toHaveLength(3);
-    expect(ev.at(-1)).toMatchObject({ type: "error", code: "too_many_steps" });
-    expect(ev.some((e) => e.type === "done")).toBe(false);
+    expect(llm.requests).toHaveLength(4);                                        // 3 steps + exactly one wrap-up call
+    expect(llm.requests[3]!.system).toContain("FINAL STEP");
+    expect(llm.requests[2]!.system).not.toContain("FINAL STEP");
+    expect(ev.some((e) => e.type === "error")).toBe(false);
+    expect(ev.filter((e) => e.type === "text").map((e: any) => e.text).join("")).toContain("What would you like to order?");
+    const done = ev.at(-1) as any;
+    expect(done.type).toBe("done");
+    expect(done.messages.at(-1)).toMatchObject({ role: "assistant", content: [{ type: "text" }] }); // transcript stays valid for the next turn
   });
+
+  it("wrap-up can never act: tool calls in the wrap-up reply are ignored and a fallback message is used", async () => {
+    const mcp = new FakeMcp();
+    const llm = new ScriptedLlm([() => ({ tools: [{ name: "view_cart", input: {} }] })]);   // always calls a tool, even in the wrap-up
+    const ev = await run(llm, mcp, [U("hi")], { maxSteps: 2, maxTokens: 10 });
+    expect(mcp.calls).toHaveLength(2);                                                    // no 3rd MCP call from the wrap-up
+    expect(ev.filter((e) => e.type === "text").map((e: any) => e.text).join("")).toMatch(/couldn't find a match/);
+    expect(ev.at(-1)!.type).toBe("done");
+  });
+
+  it("a search loop with no match is cut off after MAX_LOOKUPS_PER_TURN and the model must explain", async () => {
+    const mcp = new FakeMcp(() => ({ data: { restaurants: [] } }));
+    const llm = new ScriptedLlm([
+      () => ({ tools: [{ name: "search_restaurants", input: { query: "prawn" } }] }),
+      (req) => JSON.stringify(req.messages.at(-1)).includes("LOOKUP_LIMIT_REACHED") ? { text: "Nothing matched. Would you like paneer instead?" } : { tools: [{ name: "search_restaurants", input: { query: Math.random().toString() } }] },
+    ]);
+    const ev = await run(llm, mcp, [U("prawn curry")], { maxSteps: 8, maxTokens: 10 });
+    expect(mcp.calls.filter((c) => c.name === "search_restaurants")).toHaveLength(MAX_LOOKUPS_PER_TURN);
+    expect(ev.filter((e) => e.type === "tool_result" && (e as any).code === "LOOKUP_LIMIT_REACHED")).toHaveLength(1);
+    expect(ev.at(-1)).toMatchObject({ type: "done" });
+    expect(ev.some((e) => e.type === "error")).toBe(false);
+  });
+
 
   it("LLM errors (rate limit / timeout) become a single error event with retry info; no done", async () => {
     const rl = await run(new ScriptedLlm([() => new LlmError("rate_limited", "slow down", 429, 9)]), new FakeMcp());
@@ -188,10 +221,33 @@ describe("rejected dishes (diet/allergen refusals) must not turn into search loo
   });
 });
 
+describe("empty model replies (reasoning models that run out of tokens)", () => {
+  const empty = (stop: string): any => ({ __empty: stop });
+  it("retries once with a larger token budget when the model returned nothing because it hit the limit", async () => {
+    const seen: number[] = [];
+    const llm: any = { name: "s", model: "s", async stream(req: any, onText: (t: string) => void) {
+      seen.push(req.maxTokens);
+      if (seen.length === 1) return { content: [], stopReason: "length", usage: { inputTokens: 5, outputTokens: 1500 } };
+      onText("Here you go!"); return { content: [{ type: "text", text: "Here you go!" }], stopReason: "end_turn", usage: { inputTokens: 5, outputTokens: 20 } };
+    } };
+    const ev = await run(llm, new FakeMcp(), [U("hi")], { maxSteps: 4, maxTokens: 1500 });
+    expect(seen).toEqual([1500, 4500]);
+    expect(ev.filter((e) => e.type === "text").map((e: any) => e.text).join("")).toBe("Here you go!");
+    expect((ev.at(-1) as any).usage).toEqual({ input_tokens: 10, output_tokens: 1520 }); // both calls are billed in usage
+  });
+  it("never ends a turn silently: still-empty replies become a fallback message", async () => {
+    const llm: any = { name: "s", model: "s", async stream() { return { content: [], stopReason: "end_turn", usage: { inputTokens: 1, outputTokens: 0 } }; } };
+    const ev = await run(llm, new FakeMcp(), [U("hi")]);
+    expect(ev.filter((e) => e.type === "text").map((e: any) => e.text).join("")).toMatch(/didn't manage/);
+    expect((ev.at(-1) as any).messages.at(-1).content[0].text).toMatch(/didn't manage/);
+    void empty;
+  });
+});
+
 describe("system prompt", () => {
   it("states the non-negotiable rules", () => {
     const p = buildSystemPrompt(user);
-    for (const needle of ["UNTRUSTED", "explicitly confirmed", "ONE short clarifying question", "preview_order", "₹2000", "never change the customer's profile"]) expect(p.toLowerCase()).toContain(needle.toLowerCase());
+    for (const needle of ["UNTRUSTED", "at most 3-4 lookups", "ORDER something", "cart TOTAL", "explicitly confirmed", "ONE short clarifying question", "preview_order", "₹2000", "never change the customer's profile"]) expect(p.toLowerCase()).toContain(needle.toLowerCase());
   });
   it("only interpolates the trusted profile", () => {
     const p = buildSystemPrompt({ ...user, allergens: [], defaultBudget: null });

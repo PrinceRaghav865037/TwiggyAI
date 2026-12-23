@@ -13,7 +13,8 @@ import { me } from "../http/middleware.js";
 /** Injectable for tests: a scripted LLM and the loopback MCP url. Production uses config. */
 export interface AgentDeps { llm?: LlmProvider; mcpUrl?: () => string }
 
-const TOTAL_TIMEOUT_MS = 120_000;
+// Whole-request ceiling. Reasoning models over a remote DB can need >2 minutes for multi-step orders.
+const TOTAL_TIMEOUT_MS = 180_000;
 
 export const agentChat = (deps: AgentDeps = {}): RequestHandler => async (req, res) => {
   const user = me(req);
