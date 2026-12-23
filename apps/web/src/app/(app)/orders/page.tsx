@@ -1,7 +1,7 @@
 "use client";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { Suspense, useCallback, useEffect, useState } from "react";
+import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { OrderCard } from "@/components/OrderCard";
 import { Button, ErrorNote, Spinner } from "@/components/ui";
 import { api } from "@/lib/api";
@@ -13,11 +13,15 @@ function Active() {
   const focus = useSearchParams().get("focus");
   const [orders, setOrders] = useState<Order[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const seen = useRef(new Set<string>()); // orders shown this visit stay listed after they finish or are cancelled
 
   const load = useCallback(async () => {
     try {
       const { orders: list } = await api.orders(true);
-      setOrders(await Promise.all(list.map((o) => api.order(o.order_id))));
+      list.forEach((o) => seen.current.add(o.order_id));
+      const ids = [...seen.current];
+      const all = await Promise.all(ids.map((id) => api.order(id)));
+      setOrders(all.sort((a, b) => b.placed_at.localeCompare(a.placed_at)));
       setError(null);
     } catch (e) { setError(errMsg(e)); }
   }, []);
