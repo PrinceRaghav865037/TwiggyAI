@@ -35,6 +35,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
     limit.current = n;
     if (uid.current) { if (n) limitStore.set(uid.current, n); else limitStore.clear(uid.current); }
   }, []);
+  const getLimit = useCallback(() => limit.current, []); // stable identity: callers list it as a dependency
   const refresh = useCallback(async () => {
     try { setCart(await api.cart(limit.current)); setError(null); } catch (e) { setError(errMsg(e)); }
   }, []);
@@ -67,12 +68,12 @@ export function CartProvider({ children }: { children: ReactNode }) {
   }, [refresh]);
 
   const value = useMemo<CartCtx>(() => ({
-    cart, error, busy, open, setOpen, refresh, setLimit, getLimit: () => limit.current,
+    cart, error, busy, open, setOpen, refresh, setLimit, getLimit,
     add: (id, o) => run(() => api.addToCart({ dish_id: id, quantity: 1, replace_cart: o?.replace, allow_over_budget: o?.allowOverBudget, ...(limit.current ? { max_total: limit.current } : {}) })),
     setQty: async (id, q) => { await run(() => (limit.current ? api.setQuantity(id, q, limit.current) : api.setQuantity(id, q))); },
     remove: async (id) => { await run(() => (limit.current ? api.removeItem(id, limit.current) : api.removeItem(id))); },
     clear: async () => { await run(() => (limit.current ? api.clearCart(limit.current) : api.clearCart())); },
-  }), [cart, error, busy, open, refresh, setLimit, run]);
+  }), [cart, error, busy, open, refresh, setLimit, getLimit, run]);
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
 

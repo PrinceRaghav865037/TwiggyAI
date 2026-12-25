@@ -42,6 +42,23 @@ export function statedLimit(transcript: LlmMessage[]): number | null {
   return null;
 }
 
+/**
+ * A limit the web app REMEMBERED from an earlier visit and sends along with the chat ("restored_limit"). It is only a hint,
+ * and it can only ever TIGHTEN: a value that is not a sane positive amount, or that is not below the profile budget (so it
+ * could not tighten anything), is dropped. Nothing a client sends can raise the limit above the profile budget.
+ */
+export function tightenOnlyHint(hint: unknown, profileBudget: number | null | undefined): number | null {
+  if (typeof hint !== "number" || !Number.isFinite(hint) || hint <= 0 || hint > 1_000_000) return null;
+  if (profileBudget !== null && profileBudget !== undefined && hint >= profileBudget) return null;
+  return hint;
+}
+
+/** The smallest of the given limits, ignoring absent ones (null when there are none). */
+export const minLimit = (...limits: Array<number | null | undefined>): number | null => {
+  const v = limits.filter((x): x is number => typeof x === "number");
+  return v.length ? Math.min(...v) : null;
+};
+
 export const lastUserText = (t: LlmMessage[]): string => plainUserTexts(t).at(-1) ?? "";
 
 // ---------------- "act, don't ask" ----------------

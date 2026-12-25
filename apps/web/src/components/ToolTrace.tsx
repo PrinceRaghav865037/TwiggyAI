@@ -1,7 +1,7 @@
 "use client";
 import { useState } from "react";
 import type { ChatItem } from "@/lib/chat";
-import { summarizeTool, TOOL_TITLE } from "@/lib/toolSummary";
+import { isSearchLimit, summarizeTool, TOOL_TITLE } from "@/lib/toolSummary";
 import { cx } from "./ui";
 
 type Tool = Extract<ChatItem, { kind: "tool" }>;
@@ -11,6 +11,8 @@ const STATUS = {
   error: { text: "couldn't do that", cls: "bg-red-100 text-red-800" },
   blocked: { text: "needs your OK", cls: "bg-red-100 text-red-800" },
 } as const;
+// Genie stopped searching on its own: not a safety hold and not waiting for the customer.
+const STOPPED = { text: "stopped searching", cls: "bg-stone-200 text-stone-700" } as const;
 
 /**
  * Visible progress for what Genie is doing. Customers see a plain-language title, a status and (on click) a short
@@ -19,7 +21,7 @@ const STATUS = {
  */
 export function ToolTrace({ tool }: { tool: Tool }) {
   const [open, setOpen] = useState(false);
-  const st = STATUS[tool.status];
+  const st = isSearchLimit(tool) ? STOPPED : STATUS[tool.status];
   const lines = summarizeTool(tool);
   const expandable = lines.length > 0;
   return (

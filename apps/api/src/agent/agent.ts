@@ -4,7 +4,7 @@
 import { checkToolCall, unwrapToolResult, wrapToolResult } from "./gate.js";
 import { LlmError, type ContentBlock, type LlmMessage, type LlmProvider } from "./llm/types.js";
 import type { McpConn } from "./mcpClient.js";
-import { choosePrompt, lastUserText, statedLimit } from "./policy.js";
+import { choosePrompt, lastUserText, minLimit, statedLimit, tightenOnlyHint } from "./policy.js";
 const MAX_NUDGES = 2;                // "act, don't ask" corrections per user turn (each kind at most once)
 import { buildSystemPrompt } from "./prompt.js";
 import type { AuthUser } from "../services/auth.js";
@@ -42,7 +42,8 @@ const hasDishes = (d: any): boolean => (Array.isArray(d?.dishes) && d.dishes.len
 const isEmptyReply = (c: ContentBlock[]) => !c.some((b) => (b.type === "text" && b.text.trim() !== "") || b.type === "tool_use");
 
 /** `baseLimit`: the customer's latest stated limit found in the FULL transcript, before old messages were trimmed away. */
-export interface AgentOptions { maxSteps: number; maxTokens: number; signal?: AbortSignal; baseLimit?: number | null }
+/** `restoredLimit`: a limit the web app remembered from an earlier visit. A tighten-only hint (see tightenOnlyHint). */
+export interface AgentOptions { maxSteps: number; maxTokens: number; signal?: AbortSignal; baseLimit?: number | null; restoredLimit?: number | null }
 
 export async function runAgent(
   deps: { llm: LlmProvider; mcp: McpConn; user: AuthUser },
@@ -55,7 +56,9 @@ export async function runAgent(
   const transcript: LlmMessage[] = [...history];
   // The customer's own limit ("budget 250"): the latest one in what the model can still see, else the latest one in the
   // full conversation. Old messages are trimmed from the front, and that must not silently drop the customer's limit.
-  const limit = statedLimit(transcript) ?? opts.baseLimit ?? null;
+  // The limit in force is the smallest of: this conversation's latest stated limit and the remembered hint. The server then
+  // also takes the smaller of that and the profile budget (effectiveLimit), so nothing here can loosen the profile budget.
+  const limit = minLimit(statedLimit(transcript) ?? opts.baseLimit ?? null, tightenOnlyHint(opts.restoredLimit, user.defaultBudget));
   const system = buildSystemPrompt(user, limit);
   const base = history.length;
   const usage = { input_tokens: 0, output_tokens: 0 };

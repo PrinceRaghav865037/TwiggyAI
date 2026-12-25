@@ -46,12 +46,25 @@ export const ERROR_TEXT: Record<string, string> = {
 };
 const GENERIC_ERROR = "That wasn't possible right now. Genie will suggest another option.";
 
-function reason(tool: Tool): string {
-  if (tool.status === "blocked") return ERROR_TEXT.CONFIRMATION_REQUIRED!;
+const hasText = (code: string | undefined): code is string => !!code && Object.prototype.hasOwnProperty.call(ERROR_TEXT, code);
+function codeOf(tool: Tool): string | undefined {
   const fromData = rec(rec(tool.data)?.error)?.code;
-  const code = tool.code ?? (typeof fromData === "string" ? fromData : undefined);
+  return tool.code ?? (typeof fromData === "string" ? fromData : undefined);
+}
+
+/**
+ * A step Genie itself stopped because it had searched enough (the per-turn search caps). It is marked "blocked" like a
+ * confirmation hold, but it has nothing to do with safety or the customer's OK, so it gets its own wording and badge.
+ */
+export const isSearchLimit = (tool: Tool): boolean => tool.status === "blocked" && (codeOf(tool) ?? "").startsWith("LOOKUP_LIMIT_");
+
+function reason(tool: Tool): string {
+  const code = codeOf(tool);
+  if (isSearchLimit(tool)) return hasText(code) ? ERROR_TEXT[code]! : ERROR_TEXT.LOOKUP_LIMIT_REACHED!;
+  // Every other blocked step is the in-code confirmation gate holding something back until the customer says OK.
+  if (tool.status === "blocked") return ERROR_TEXT.CONFIRMATION_REQUIRED!;
   // hasOwn: a code such as "constructor" or "__proto__" must fall back to the generic text, not an inherited property.
-  return code && Object.prototype.hasOwnProperty.call(ERROR_TEXT, code) ? ERROR_TEXT[code]! : GENERIC_ERROR;
+  return hasText(code) ? ERROR_TEXT[code]! : GENERIC_ERROR;
 }
 
 /** Short readable lines for the expanded view. Empty = nothing useful to show beyond the status. */

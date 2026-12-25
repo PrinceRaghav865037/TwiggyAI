@@ -17,7 +17,7 @@ export function GenieProvider({ children }: { children: ReactNode }) {
   const ref = useRef<ChatState>(initialChat);      // latest state for the async loop
   const abort = useRef<AbortController | null>(null);
   const lastText = useRef<string>("");
-  const { refresh, setLimit } = useCart();
+  const { refresh, setLimit, getLimit } = useCart();
 
   const commit = useCallback((fn: (s: ChatState) => ChatState) => { ref.current = fn(ref.current); setChat(ref.current); }, []);
 
@@ -38,7 +38,7 @@ export function GenieProvider({ children }: { children: ReactNode }) {
         // wipe a limit restored from an earlier visit (the chat itself does not survive a reload; the limit does).
         if (e.type === "done" && typeof e.stated_limit === "number") setLimit(e.stated_limit);
         if (e.type === "tool_result" && CART_TOOLS.has(e.name)) void refresh();
-      }, ac.signal);
+      }, ac.signal, getLimit());
     } catch (e) {
       if ((e as Error)?.name === "AbortError") commit((s) => failTurn(s, "Stopped. Nothing was ordered.", "aborted"));
       else commit((s) => failTurn(s, e instanceof ApiError ? e.message : "Something went wrong talking to Genie.", e instanceof ApiError ? e.code : "network"));
@@ -46,7 +46,7 @@ export function GenieProvider({ children }: { children: ReactNode }) {
       abort.current = null;
       void refresh();
     }
-  }, [commit, refresh, setLimit]);
+  }, [commit, refresh, setLimit, getLimit]);
 
   const value = useMemo<GenieCtx>(() => ({
     chat, send,

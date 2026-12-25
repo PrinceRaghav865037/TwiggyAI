@@ -7,14 +7,16 @@ import { readSse } from "./sse";
  * 401 bad token, 429 rate limit, 503 LLM not configured) come back as JSON and are
  * thrown as ApiError; failures after streaming starts arrive as an `error` event.
  */
-export async function streamChat(messages: WireMessage[], onEvent: (e: AgentEvent) => void, signal?: AbortSignal): Promise<void> {
+export async function streamChat(messages: WireMessage[], onEvent: (e: AgentEvent) => void, signal?: AbortSignal, restoredLimit?: number | null): Promise<void> {
   const token = tokenStore.get();
   let res: Response;
   try {
     res = await fetch(`${API_URL}/api/agent/chat`, {
       method: "POST", signal,
       headers: { "content-type": "application/json", accept: "text/event-stream", ...(token ? { authorization: `Bearer ${token}` } : {}) },
-      body: JSON.stringify({ messages }),
+      // `restored_limit`: the spending limit the customer stated earlier (kept in this browser). The server treats it as a hint
+      // that can only tighten, never loosen. Omitted when there is none, so the request body is unchanged in that case.
+      body: JSON.stringify(restoredLimit ? { messages, restored_limit: restoredLimit } : { messages }),
     });
   } catch (e) {
     if ((e as Error)?.name === "AbortError") throw e;

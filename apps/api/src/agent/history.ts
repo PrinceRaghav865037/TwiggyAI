@@ -30,6 +30,17 @@ export function statedLimitFromRaw(raw: unknown): number | null {
   return parsed.success ? statedLimit(parsed.data.messages as LlmMessage[]) : null;
 }
 
+/**
+ * The optional `restored_limit` of the chat body: the limit the web app remembered from an earlier visit (the chat itself
+ * does not survive a reload, the limit does). Anything that is not a finite number in (0, 1,000,000] is ignored rather than
+ * rejected, so a stale or corrupt value can never break the chat. The agent additionally keeps it only if it tightens.
+ */
+export function restoredLimitFromRaw(raw: unknown): number | null {
+  const v = (raw as { restored_limit?: unknown } | null | undefined)?.restored_limit;
+  const ok = z.number().finite().positive().max(1_000_000).safeParse(v);
+  return ok.success ? ok.data : null;
+}
+
 export function prepareHistory(raw: unknown, max: number): LlmMessage[] {
   const parsed = ChatBody.safeParse(raw);
   if (!parsed.success) throw new AppError("INVALID_INPUT", "Invalid chat body: " + parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).slice(0, 3).join("; "));
