@@ -14,7 +14,7 @@ export type AgentEvent =
   | { type: "tool_call"; id: string; name: string; input: Record<string, unknown> }
   | { type: "tool_result"; id: string; name: string; ok: boolean; code?: string; data: unknown; blocked?: boolean }
   | { type: "error"; code: string; message: string; retry_after_seconds?: number }
-  | { type: "done"; messages: LlmMessage[]; usage: { input_tokens: number; output_tokens: number }; tool_calls: number; steps: number };
+  | { type: "done"; messages: LlmMessage[]; usage: { input_tokens: number; output_tokens: number }; tool_calls: number; steps: number; stated_limit: number | null };
 
 /**
  * After the backend refuses a dish on diet/allergen grounds (GUARDRAIL_VIOLATION) the refusal is
@@ -41,7 +41,8 @@ const REFUSAL_NEXT_STEP = "This refusal is final for this dish. Do not retry it 
 const hasDishes = (d: any): boolean => (Array.isArray(d?.dishes) && d.dishes.length > 0) || (Array.isArray(d?.restaurants) && d.restaurants.some((r: any) => r?.top_dishes?.length));
 const isEmptyReply = (c: ContentBlock[]) => !c.some((b) => (b.type === "text" && b.text.trim() !== "") || b.type === "tool_use");
 
-export interface AgentOptions { maxSteps: number; maxTokens: number; signal?: AbortSignal }
+/** `baseLimit`: the customer's latest stated limit found in the FULL transcript, before old messages were trimmed away. */
+export interface AgentOptions { maxSteps: number; maxTokens: number; signal?: AbortSignal; baseLimit?: number | null }
 
 export async function runAgent(
   deps: { llm: LlmProvider; mcp: McpConn; user: AuthUser },
@@ -51,8 +52,11 @@ export async function runAgent(
 ): Promise<void> {
   const { llm, mcp, user } = deps;
   const tools = await mcp.tools();
-  const system = buildSystemPrompt(user);
   const transcript: LlmMessage[] = [...history];
+  // The customer's own limit ("budget 250"): the latest one in what the model can still see, else the latest one in the
+  // full conversation. Old messages are trimmed from the front, and that must not silently drop the customer's limit.
+  const limit = statedLimit(transcript) ?? opts.baseLimit ?? null;
+  const system = buildSystemPrompt(user, limit);
   const base = history.length;
   const usage = { input_tokens: 0, output_tokens: 0 };
   let toolCalls = 0;
@@ -98,15 +102,14 @@ export async function runAgent(
       transcript.push({ role: "assistant", content });
 
       const uses = res.content.filter((b): b is Extract<ContentBlock, { type: "tool_use" }> => b.type === "tool_use");
-      if (!uses.length) { emit({ type: "done", messages: transcript.slice(base), usage, tool_calls: toolCalls, steps: steps + 1 }); return; }
+      if (!uses.length) { emit({ type: "done", messages: transcript.slice(base), usage, tool_calls: toolCalls, steps: steps + 1, stated_limit: limit }); return; }
 
       const results: ContentBlock[] = [];
       for (const use of uses) {
         toolCalls++;
         // The customer's own limit ("under 300") is attached IN CODE so the backend enforces it even if the
         // model forgot it. The trace shows the value actually sent.
-        if (use.name === "add_to_cart" || use.name === "preview_order") {
-          const limit = statedLimit(transcript);
+        if (use.name === "add_to_cart" || use.name === "preview_order" || use.name === "view_cart") {
           const given = typeof use.input.max_total === "number" ? use.input.max_total : Infinity;
           if (limit !== null) use.input = { ...use.input, max_total: Math.min(limit, given) };
         }
@@ -159,7 +162,7 @@ export async function runAgent(
     const reply = last.content.filter((b): b is Extract<ContentBlock, { type: "text" }> => b.type === "text").map((b) => b.text).join("").trim() || WRAP_UP_FALLBACK;
     emit({ type: "text", text: reply });
     transcript.push({ role: "assistant", content: [{ type: "text", text: reply }] });
-    emit({ type: "done", messages: transcript.slice(base), usage, tool_calls: toolCalls, steps: steps + 1 });
+    emit({ type: "done", messages: transcript.slice(base), usage, tool_calls: toolCalls, steps: steps + 1, stated_limit: limit });
   } catch (e) {
     if (e instanceof LlmError) emit({ type: "error", code: e.code, message: e.message, ...(e.retryAfterSeconds ? { retry_after_seconds: e.retryAfterSeconds } : {}) });
     else { console.error("[agent] unexpected:", (e as Error)?.message); emit({ type: "error", code: "internal", message: "Something went wrong." }); }

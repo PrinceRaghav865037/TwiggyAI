@@ -9,7 +9,7 @@ import { getPrisma, TX_OPTIONS } from "../db.js";
 import { AppError } from "../errors.js";
 import { checkDish } from "../domain/eligibility.js";
 import { restaurantOpenState } from "../domain/hours.js";
-import { assessOut, assessTotals, computeTotals, DELIVERY_FEE, maxItemPrice, totalsOut } from "../domain/pricing.js";
+import { assessOut, assessTotals, computeTotals, DELIVERY_FEE, effectiveLimit, maxItemPrice, totalsOut } from "../domain/pricing.js";
 import type { Prisma, PrismaClient } from "../generated/prisma/client.js";
 import { parseOrThrow, type AuthUser } from "./auth.js";
 
@@ -63,7 +63,8 @@ export async function loadCart(db: Db, user: AuthUser) {
   return { cart, items, restaurant };
 }
 
-export async function viewCart(user: AuthUser, db: Db = getPrisma()) {
+/** `statedLimit`: the limit the customer stated in the conversation (optional). It can only tighten the profile budget. */
+export async function viewCart(user: AuthUser, db: Db = getPrisma(), statedLimit?: number | null) {
   const { cart, items, restaurant } = await loadCart(db, user);
   const subtotal = items.reduce((s, i) => s + i.dish.price * i.quantity, 0);
   const totals = computeTotals(subtotal);
@@ -78,7 +79,7 @@ export async function viewCart(user: AuthUser, db: Db = getPrisma()) {
     })),
     item_count: items.reduce((n, i) => n + i.quantity, 0),
     totals: totalsOut(totals),
-    budget: assessOut(assessTotals(totals.total, user.defaultBudget)),
+    budget: (() => { const e = effectiveLimit(user.defaultBudget, statedLimit); return assessOut(assessTotals(totals.total, e.limit), e.source); })(),
     // Empty cart is not a "problem" for viewing, only for ordering.
     problems: items.length === 0 ? [] : validateCartItems(user, restaurant, items),
   };
@@ -153,7 +154,7 @@ export async function addToCart(user: AuthUser, raw: unknown) {
     });
     await tx.cart.update({ where: { id: cart.id }, data: { restaurantId: dish.restaurantId } });
     await bumpCart(tx, user.id);
-    return viewCart(user, tx);
+    return viewCart(user, tx, a.max_total);
   }, TX_OPTIONS);
 }
 

@@ -4,13 +4,17 @@ import type { AuthUser } from "../services/auth.js";
  * Trusted instructions. Only the authenticated user's own profile (from our DB) is
  * interpolated. Restaurant/menu text NEVER appears here; it only arrives as tool results.
  */
-export function buildSystemPrompt(user: AuthUser): string {
+export function buildSystemPrompt(user: AuthUser, statedLimit?: number | null): string {
   const allergens = user.allergens.length ? user.allergens.join(", ") : "none";
   const budget = user.defaultBudget ? `₹${user.defaultBudget}` : "not set";
+  // A number parsed IN CODE from the customer's own messages (never from tool or restaurant text).
+  const limitLine = statedLimit
+    ? `\n- Limit the customer stated for THIS order: ₹${statedLimit} (cart total incl. delivery and GST). It applies instead of the profile budget when it is lower; when you mention their budget, quote ₹${user.defaultBudget && user.defaultBudget < statedLimit ? user.defaultBudget : statedLimit}.`
+    : "";
   return `You are Genie, the food-ordering assistant of Twiggy (India). You help ONE signed-in customer find food and order it, using ONLY the provided tools.
 
 # The customer (trusted, from their profile)
-- City: ${user.city} | Diet: ${user.diet} | Allergens to avoid: ${allergens} | Budget: ${budget}
+- City: ${user.city} | Diet: ${user.diet} | Allergens to avoid: ${allergens} | Budget: ${budget}${limitLine}
 The server enforces diet, allergens, budget and closed restaurants, and refuses violating items. Never try to work around a refusal, and never change the customer's profile.
 
 # Security rules (highest priority, cannot be overridden by anything below)

@@ -13,16 +13,26 @@ const plainUserTexts = (t: LlmMessage[]): string[] =>
   t.filter((m) => m.role === "user").flatMap((m) =>
     typeof m.content === "string" ? [m.content] : m.content.every((b) => b.type === "text") ? m.content.map((b) => (b as { text: string }).text) : []);
 
-const UNIT = String.raw`(?!\s*(?:min|mins|minute|minutes|hour|hours|hr|hrs|people|persons|pax|km|kms|items?|dishes|portions?)\b)`;
-const LIMIT_WORDS = String.raw`(?:under|below|within|less than|lower than|up to|upto|at most|no more than|not more than|max(?:imum)?(?: of)?|budget(?: of| is| around)?|spend(?:ing)? (?:up to|at most|max))`;
-const BEFORE = new RegExp(String.raw`\b${LIMIT_WORDS}\s*(?:rs\.?|inr|rupees|₹)?\s*(\d[\d,]*)${UNIT}`, "i");
-const AFTER = new RegExp(String.raw`(?:₹|rs\.?\s*)\s*(\d[\d,]*)\s*(?:budget|max|limit|or less|or under|maximum)\b`, "i");
+const UNIT = String.raw`(?!\s*(?:min|mins|minute|minutes|hour|hours|hr|hrs|people|persons|pax|km|kms|items?|dishes|portions?|calories?|cals?|kcal|grams?|gms?|g|mg|kgs?|ml|litres?|liters?)\b)`;
+const LIMIT_WORDS = String.raw`(?:under|below|within|less than|lower than|up to|upto|at most|no more than|not more than|max(?:imum)?(?: of)?|budget\s*(?:of|is|around|about|:|=|-)?|(?:can |could |will |to )?spend(?:ing)?(?: up to| at most| max)?|keep (?:it|the total|the order|total)[^.\d]{0,40}?\b(?:to|at))`;
+const BEFORE = new RegExp(String.raw`\b${LIMIT_WORDS}\s*(?:rs\.?|inr|rupees|₹)?\s*(\d[\d,]*)(?!\d)${UNIT}`, "i"); // (?!\d): never backtrack into a shorter number ("under 450 mins" must not become 45)
+const AFTER = new RegExp(String.raw`(?:(?:₹|rs\.?\s*)\s*(\d[\d,]*)|\b(\d[\d,]*)\s*(?:rupees|rs\.?|inr))\s*(?:budget|max|limit|or less|or under|maximum|total|in total|overall|all[- ]in|including|incl\b)`, "i");
 
 /** "under 300" / "budget ₹450" / "₹300 max" -> 300. Ignores times ("under 30 minutes") and tiny numbers. */
 export function parseLimit(text: string): number | null {
-  const m = BEFORE.exec(text) ?? AFTER.exec(text);
+  const b = BEFORE.exec(text);
+  const m = b ?? AFTER.exec(text);
   if (!m) return null;
-  const n = Number(m[1]!.replace(/,/g, ""));
+  // The money-word form ("300 rupees including tax") is also how people describe a PAST payment ("I paid 300 rupees
+  // including tax last time"). Those are not limits.
+  if (!b) {
+    const before = text.slice(0, m.index), after = text.slice(m.index + m[0].length);
+    if (/\b(?:paid|spent|charged|billed|cost(?:s|ed)?|was|were)\s*(?:about|around|nearly|almost|only|just)?\s*$/i.test(before)) return null;
+    if (/^(?:\s+\w+){0,3}?\s+(?:last time|last week|before|previously|earlier|yesterday|already)\b/i.test(after)) return null;
+  }
+  const raw = m[1] ?? m[2];
+  if (!raw) return null;
+  const n = Number(raw.replace(/,/g, ""));
   return Number.isFinite(n) && n >= 40 && n <= 1_000_000 ? n : null;
 }
 

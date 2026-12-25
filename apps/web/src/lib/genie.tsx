@@ -17,7 +17,7 @@ export function GenieProvider({ children }: { children: ReactNode }) {
   const ref = useRef<ChatState>(initialChat);      // latest state for the async loop
   const abort = useRef<AbortController | null>(null);
   const lastText = useRef<string>("");
-  const { refresh } = useCart();
+  const { refresh, setLimit } = useCart();
 
   const commit = useCallback((fn: (s: ChatState) => ChatState) => { ref.current = fn(ref.current); setChat(ref.current); }, []);
 
@@ -32,6 +32,9 @@ export function GenieProvider({ children }: { children: ReactNode }) {
     try {
       await streamChat(body, (e: AgentEvent) => {
         commit((s) => applyEvent(s, e));
+        // The agent attaches the customer's limit to cart calls in code, so the trace carries the value actually enforced.
+        if (e.type === "tool_call" && typeof e.input?.max_total === "number") setLimit(e.input.max_total);
+        if (e.type === "done") setLimit(e.stated_limit ?? null); // the limit the customer stated; the cart panel shows the stricter budget
         if (e.type === "tool_result" && CART_TOOLS.has(e.name)) void refresh();
       }, ac.signal);
     } catch (e) {
@@ -41,13 +44,13 @@ export function GenieProvider({ children }: { children: ReactNode }) {
       abort.current = null;
       void refresh();
     }
-  }, [commit, refresh]);
+  }, [commit, refresh, setLimit]);
 
   const value = useMemo<GenieCtx>(() => ({
     chat, send,
     stop: () => abort.current?.abort(),
     retry: () => { if (lastText.current) void send(lastText.current); },
-    reset: () => { abort.current?.abort(); commit(() => initialChat); },
+    reset: () => { abort.current?.abort(); setLimit(null); commit(() => initialChat); },
   }), [chat, send, commit]);
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

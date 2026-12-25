@@ -41,8 +41,14 @@ export function apiRouter(agent: AgentDeps = {}): Router {
   r.get("/restaurants/:id/menu", async (req, res) =>
     res.json(await catalogue.getMenu(me(req), { ...coerceQuery(req.query), restaurant_id: String(req.params.id) })));
 
-  r.get("/cart", async (req, res) => res.json(await cart.viewCart(me(req))));
+  // Optional ?max_total=<rupees>: the limit the customer stated in chat. It only tightens the reported budget; invalid values are ignored.
+  r.get("/cart", async (req, res) => {
+    const n = Number(req.query.max_total);
+    res.json(await cart.viewCart(me(req), undefined, Number.isFinite(n) && n > 0 && n <= 1_000_000 ? n : undefined));
+  });
   r.post("/cart/items", async (req, res) => res.json(await cart.addToCart(me(req), req.body)));
+  // Quantity changes go through the same guarded path as adds. The body may carry `max_total` (the customer's stated limit,
+  // compared with the GRAND total incl. delivery + GST): an INCREASE that crosses it is refused with BUDGET_EXCEEDED.
   r.patch("/cart/items/:dishId", async (req, res) =>
     res.json(await cart.addToCart(me(req), { ...req.body, dish_id: String(req.params.dishId), mode: "set" })));
   r.delete("/cart/items/:dishId", async (req, res) => res.json(await cart.removeFromCart(me(req), String(req.params.dishId))));

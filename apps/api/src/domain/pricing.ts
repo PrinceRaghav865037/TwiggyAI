@@ -34,9 +34,20 @@ export function assessTotals(total: number, budget: number | null | undefined): 
   return { budget: b, overBudget: overBy > 0, overBy, highValue: total > HIGH_VALUE_THRESHOLD };
 }
 
+/**
+ * The limit that actually applies to an order: the STRICTER of the profile budget and the limit the
+ * customer stated in the conversation (both compare against the grand total: items + delivery + GST).
+ * A stated limit can only tighten the profile budget, never loosen it.
+ */
+export function effectiveLimit(profileBudget: number | null | undefined, stated: number | null | undefined): { limit: number | null; source: "profile" | "stated" | null } {
+  const p = profileBudget ?? null, s = stated ?? null;
+  if (s !== null && (p === null || s < p)) return { limit: s, source: "stated" };
+  return p !== null ? { limit: p, source: "profile" } : { limit: null, source: null };
+}
+
 // ---- API output shapes (snake_case, shared by REST and MCP) ----
 export const totalsOut = (t: Totals) => ({ subtotal: t.subtotal, delivery_fee: t.deliveryFee, tax: t.tax, total: t.total });
-export const assessOut = (a: Assessment) => ({ budget: a.budget, over_budget: a.overBudget, over_by: a.overBy, high_value: a.highValue });
+export const assessOut = (a: Assessment, source?: "profile" | "stated" | null) => ({ budget: a.budget, over_budget: a.overBudget, over_by: a.overBy, high_value: a.highValue, ...(source ? { source } : {}) });
 
 /**
  * The largest item subtotal whose GRAND total (items + delivery fee + GST) is still <= `limit`.

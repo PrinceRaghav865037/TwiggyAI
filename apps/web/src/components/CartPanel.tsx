@@ -59,7 +59,7 @@ export function CartPanel({ className }: { className?: string }) {
           <div className="flex justify-between border-t border-dashed border-stone-300 pt-2 text-base font-bold"><span>To pay</span><span data-testid="cart-total">{rupees(cart!.totals.total)}</span></div>
           {cart!.budget.budget != null && (
             <p className={cx("text-xs", cart!.budget.over_budget ? "font-semibold text-red-700" : "text-stone-500")}>
-              {cart!.budget.over_budget ? `₹${cart!.budget.over_by} over your ₹${cart!.budget.budget} budget` : `Within your ₹${cart!.budget.budget} budget`}
+              {(() => { const b = cart!.budget; const what = b.source === "stated" ? "limit for this order" : "budget"; return b.over_budget ? `₹${b.over_by} over your ₹${b.budget} ${what}` : `Within your ₹${b.budget} ${what}`; })()}
             </p>
           )}
           {cart!.budget.high_value && <p className="text-xs font-semibold text-amber-700">Orders above ₹2,000 need an extra confirmation.</p>}

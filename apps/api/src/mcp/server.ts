@@ -100,10 +100,12 @@ export function buildMcpServer(user: AuthUser): McpServer {
   server.registerTool("view_cart", {
     title: "View cart",
     description: "The user's current cart with price breakdown, budget status and any problems (re-validated against the user's diet/allergens right now).",
-    inputSchema: {},
+    inputSchema: {
+      max_total: z.number().positive().optional().describe("The customer's spending limit for this order in rupees, if they stated one. Only used to report the budget status; it can tighten but never loosen the profile budget."),
+    },
     outputSchema: CartOut.shape,
     annotations: { readOnlyHint: true, openWorldHint: false },
-  }, () => run(() => cart.viewCart(user)));
+  }, ({ max_total }) => run(() => cart.viewCart(user, undefined, max_total)));
 
   server.registerTool("preview_order", {
     title: "Preview order",

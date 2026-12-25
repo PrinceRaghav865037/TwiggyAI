@@ -28,7 +28,8 @@ export interface SearchResult { city: string; count: number; restaurants: Restau
 export interface MenuResult { restaurant: Restaurant; dishes: Dish[]; hidden_for_your_profile: number }
 
 export interface Totals { subtotal: number; delivery_fee: number; tax: number; total: number }
-export interface BudgetInfo { budget: number | null; over_budget: boolean; over_by: number; high_value: boolean }
+/** `budget` is the limit that applies (the stricter of the profile budget and the limit stated in chat); `source` says which one. */
+export interface BudgetInfo { budget: number | null; over_budget: boolean; over_by: number; high_value: boolean; source?: "profile" | "stated" }
 export interface CartItem { dish_id: string; name: string; unit_price: number; quantity: number; line_total: number; veg_type: string; spice_level: number; prep_minutes: number }
 export interface Cart {
   cart_id: string; version: number; restaurant: { id: string; name: string; city: string } | null;

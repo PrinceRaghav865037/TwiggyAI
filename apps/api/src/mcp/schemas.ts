@@ -24,7 +24,8 @@ export const SearchOut = z.object({
 export const MenuOut = z.object({ restaurant: RestaurantBase, dishes: z.array(Dish), hidden_for_your_profile: z.number() });
 
 const Totals = z.object({ subtotal: z.number(), delivery_fee: z.number(), tax: z.number(), total: z.number() });
-const Budget = z.object({ budget: z.number().nullable(), over_budget: z.boolean(), over_by: z.number(), high_value: z.boolean() });
+// `source` says which limit applies: the profile budget or the (stricter) limit the customer stated in the conversation.
+const Budget = z.object({ budget: z.number().nullable(), over_budget: z.boolean(), over_by: z.number(), high_value: z.boolean(), source: z.enum(["profile", "stated"]).optional() });
 const Problem = z.object({ dish_id: z.string().nullable(), code: z.string(), message: z.string() });
 
 export const CartOut = z.object({

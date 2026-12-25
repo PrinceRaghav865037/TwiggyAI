@@ -15,7 +15,7 @@ import { getPrisma, TX_OPTIONS } from "../db.js";
 import { AppError } from "../errors.js";
 import { cartFingerprint, randomSecret, sha256 } from "../domain/crypto.js";
 import { etaMinutes } from "../domain/eta.js";
-import { assessOut, assessTotals, computeTotals, HIGH_VALUE_THRESHOLD, maxItemPrice, totalsOut } from "../domain/pricing.js";
+import { assessOut, assessTotals, computeTotals, effectiveLimit, HIGH_VALUE_THRESHOLD, maxItemPrice, totalsOut } from "../domain/pricing.js";
 import type { OrderStatus } from "../generated/prisma/client.js";
 import { parseOrThrow, type AuthUser } from "./auth.js";
 import { bumpCart, loadCart, validateCartItems, type CartProblem } from "./cart.js";
@@ -53,7 +53,10 @@ export async function previewOrder(user: AuthUser, raw: unknown = {}) {
     if (input.max_total !== undefined && totals.total > input.max_total && !input.allow_over_budget) {
       throw new AppError("BUDGET_EXCEEDED", `The order total is ₹${totals.total} (items + delivery + GST), over the customer's limit of ₹${input.max_total}. Swap to cheaper dishes (about ₹${maxItemPrice(input.max_total)} of food or less), or ask the customer before exceeding it. No preview was created.`, { total: totals.total, limit: input.max_total, over_by: totals.total - input.max_total, max_item_price: maxItemPrice(input.max_total) });
     }
-    const assess = assessTotals(totals.total, user.defaultBudget);
+    // The STRICTER of the profile budget and the customer's stated limit decides whether an over-budget acknowledgement
+    // is required (stored on the confirmation, so place_order enforces it even though it never sees the stated limit).
+    const eff = effectiveLimit(user.defaultBudget, input.max_total);
+    const assess = assessTotals(totals.total, eff.limit);
     const point = await deliveryPointFor(user, r.city);
     const eta = etaMinutes(items.map((i) => i.dish.prepMinutes), r, point);
 
@@ -85,7 +88,7 @@ export async function previewOrder(user: AuthUser, raw: unknown = {}) {
       delivery_address: point.line1,
       requires_high_value_ack: assess.highValue,
       requires_over_budget_ack: assess.overBudget,
-      budget: assessOut(assess),
+      budget: assessOut(assess, eff.source),
       warnings,
       next_step: "Show this preview to the user and wait for their explicit confirmation before calling place_order with confirmation_id.",
     };
@@ -136,7 +139,7 @@ export async function placeOrder(user: AuthUser, raw: unknown) {
       return { err: new AppError("ACKNOWLEDGEMENT_REQUIRED", `Orders above ₹${HIGH_VALUE_THRESHOLD} need explicit extra confirmation. Ask the user, then retry with acknowledge_high_value=true.`, { required: "acknowledge_high_value", total: totals.total }) };
     }
     if ((assess.overBudget || c.requiresOverBudgetAck) && !a.acknowledge_over_budget) {
-      return { err: new AppError("ACKNOWLEDGEMENT_REQUIRED", `Total ₹${totals.total} exceeds the ₹${assess.budget} budget. Ask the user, then retry with acknowledge_over_budget=true.`, { required: "acknowledge_over_budget", total: totals.total, budget: assess.budget }) };
+      return { err: new AppError("ACKNOWLEDGEMENT_REQUIRED", `Total ₹${totals.total} exceeds the ${assess.overBudget ? `₹${assess.budget} budget` : "limit the customer set for this order"}. Ask the user, then retry with acknowledge_over_budget=true.`, { required: "acknowledge_over_budget", total: totals.total, budget: assess.budget }) };
     }
 
     // Single-use, race-safe: only one concurrent caller can flip consumedAt.

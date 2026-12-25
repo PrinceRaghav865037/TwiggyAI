@@ -31,7 +31,7 @@ export type AgentEvent =
   | { type: "tool_call"; id: string; name: string; input: Record<string, unknown> }
   | { type: "tool_result"; id: string; name: string; ok: boolean; code?: string; data: unknown; blocked?: boolean }
   | { type: "error"; code: string; message: string; retry_after_seconds?: number }
-  | { type: "done"; messages: WireMessage[] };
+  | { type: "done"; messages: WireMessage[]; stated_limit?: number | null };
 
 let seq = 0;
 export const nextId = (p: string) => `${p}-${++seq}`;

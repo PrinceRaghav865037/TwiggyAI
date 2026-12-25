@@ -78,13 +78,16 @@ export const api = {
   restaurants: (q: Query) => request<SearchResult>("/api/restaurants", { query: q }),
   menu: (id: string, q: Query = {}) => request<MenuResult>(`/api/restaurants/${encodeURIComponent(id)}/menu`, { query: q }),
 
-  cart: () => request<Cart>("/api/cart"),
-  addToCart: (b: { dish_id: string; quantity?: number; allow_over_budget?: boolean; replace_cart?: boolean }) => request<Cart>("/api/cart/items", { body: b }),
-  setQuantity: (dishId: string, quantity: number) => request<Cart>(`/api/cart/items/${encodeURIComponent(dishId)}`, { method: "PATCH", body: { quantity } }),
+  /** `maxTotal`: the limit the customer stated in chat. It can only tighten the budget the server reports. */
+  cart: (maxTotal?: number | null) => request<Cart>("/api/cart", { query: { max_total: maxTotal ?? undefined } }),
+  addToCart: (b: { dish_id: string; quantity?: number; allow_over_budget?: boolean; replace_cart?: boolean; max_total?: number }) => request<Cart>("/api/cart/items", { body: b }),
+  // `maxTotal`: the limit the customer stated in chat. The server refuses a quantity INCREASE that pushes the grand total over it.
+  setQuantity: (dishId: string, quantity: number, maxTotal?: number | null) => request<Cart>(`/api/cart/items/${encodeURIComponent(dishId)}`, { method: "PATCH", body: { quantity, ...(maxTotal ? { max_total: maxTotal } : {}) } }),
   removeItem: (dishId: string) => request<Cart>(`/api/cart/items/${encodeURIComponent(dishId)}`, { method: "DELETE" }),
   clearCart: () => request<Cart>("/api/cart", { method: "DELETE" }),
 
-  previewOrder: () => request<Preview>("/api/orders/preview", { method: "POST", body: {} }),
+  // `maxTotal` is the customer's stated limit; the server refuses to issue a confirmation above it unless `allowOverBudget` (the customer's own explicit click).
+  previewOrder: (maxTotal?: number | null, allowOverBudget = false) => request<Preview>("/api/orders/preview", { method: "POST", body: { ...(maxTotal ? { max_total: maxTotal } : {}), ...(allowOverBudget ? { allow_over_budget: true } : {}) } }),
   placeOrder: (b: { confirmation_id: string; acknowledge_high_value?: boolean; acknowledge_over_budget?: boolean }) => request<Order>("/api/orders", { body: b }),
   orders: (activeOnly = false) => request<{ orders: OrderSummary[] }>("/api/orders", { query: { active: activeOnly || undefined } }),
   order: (id: string) => request<Order>(`/api/orders/${encodeURIComponent(id)}`),

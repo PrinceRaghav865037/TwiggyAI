@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { AppError } from "../errors.js";
 import type { LlmMessage } from "./llm/types.js";
+import { statedLimit } from "./policy.js";
 
 const Block = z.discriminatedUnion("type", [
   z.object({ type: z.literal("text"), text: z.string().max(8000) }),
@@ -19,6 +20,16 @@ const isPlainUser = (m: LlmMessage) =>
  *  - every tool_use must be answered by the next message's tool_result (providers reject orphans)
  *  - trimmed from the FRONT to `max` messages, always starting at a plain user message
  */
+/**
+ * The customer's latest stated spending limit across the WHOLE client transcript. prepareHistory() trims old messages
+ * from the front, so call this on the raw body first: otherwise "my budget is 250" is forgotten once the conversation
+ * (tool calls included) outgrows the window. Returns null for an invalid body (prepareHistory reports that).
+ */
+export function statedLimitFromRaw(raw: unknown): number | null {
+  const parsed = ChatBody.safeParse(raw);
+  return parsed.success ? statedLimit(parsed.data.messages as LlmMessage[]) : null;
+}
+
 export function prepareHistory(raw: unknown, max: number): LlmMessage[] {
   const parsed = ChatBody.safeParse(raw);
   if (!parsed.success) throw new AppError("INVALID_INPUT", "Invalid chat body: " + parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).slice(0, 3).join("; "));
