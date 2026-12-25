@@ -4,7 +4,7 @@ AI-powered food ordering over the **Model Context Protocol (MCP)**, built for th
 
 Say *"Order something spicy and vegetarian under ₹300, no peanuts"* and Genie searches restaurants, reads menus, respects your diet, allergies, budget and delivery time, fills the cart, shows an order preview and **places the order only after you explicitly confirm**. The same tools are exposed as a standard remote MCP server, so Claude, ChatGPT or any MCP client can order for you with the same safeguards.
 
-> **Status (honest):** the Commerce API, the MCP server, the Genie agent, the web app, the evaluation harness and the test suites are implemented and verified locally (results below). **Nothing is deployed yet**; see [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) for the checklist. Live URLs are not claimed anywhere in this repository until they have been tested.
+> **Status (honest):** the Commerce API, the MCP server, the Genie agent, the web app, the evaluation harness and the test suites are implemented and verified locally (results below). The API is deployed on Render at https://twiggy-api-ri60.onrender.com and the web app on Netlify at https://twiggy-genie-658.netlify.app. Only a few checks have been run against those live URLs so far (see [Deployment](#deployment)); the MCP Inspector run, the evaluation and the browser E2E results below are **local**, not against the live site. The remaining live checks are listed in [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md).
 
 > No screenshots are included: none were taken, and none are shown rather than invented. The UI can be seen by following [Setup](#setup-on-windows-powershell).
 
@@ -302,16 +302,17 @@ npm run test:e2e            # browser: real Chrome + real API/DB + scripted mode
 npm run typecheck           # API (src + tests) and web
 ```
 
-Last full runs (2026-12-23, this machine, Supabase in `eu-north-1`):
+Last full runs (this machine, Supabase in `eu-north-1`; every run below is **local**, none targets the deployed site):
 
-| Suite | Result |
-|---|---|
-| API (`npm test`) | **349 passed, 7 skipped** (the opt-in live-model tests), 21 files |
-| Web (`npm run test:web`) | **40 passed**, 5 files |
-| Browser E2E (`npm run test:e2e`) | **7 passed** |
-| Live-model browser test (`LIVE_LLM=1`, in `apps/web`: `npx playwright test`) | **1 passed** with NVIDIA Nemotron: search, add, preview, explicit confirm, exactly one order |
-| Live-model agent tests (`LIVE_LLM=1`, in `apps/api`: `npx vitest run tests/live`) | 7 of 7 passed on an earlier run (2026-12-22) |
-| TypeScript | clean for the API (src and tests) and the web app |
+| Suite | Result | Run on |
+|---|---|---|
+| API (`npm test`) | **357 passed, 7 skipped** (the opt-in live-model tests); 22 files ran, 1 file skipped | 2026-12-23 |
+| Web unit and component tests (`npm run test:web`) | **61 passed**, 7 files (includes the authentication progress messages and the friendly network-error message) | 2026-12-25 |
+| Browser E2E (`npm run test:e2e`) | **7 passed**, run **before** the authentication progress-message and network-error UI changes; **not rerun since** | 2026-12-23 |
+| MCP Inspector (`npm run mcp:check`) | **50/50 passed** against the compiled server on `localhost` (not the deployed URL) | 2026-12-23 |
+| Live-model browser test (`LIVE_LLM=1`, in `apps/web`: `npx playwright test`) | **1 passed** with NVIDIA Nemotron: search, add, preview, explicit confirm, exactly one order; local, before the auth UI changes | 2026-12-23 |
+| Live-model agent tests (`LIVE_LLM=1`, in `apps/api`: `npx vitest run tests/live`) | 7 of 7 passed on an earlier run | 2026-12-22 |
+| TypeScript | clean for the API (src and tests) and the web app (web re-checked after the auth UI changes) | 2026-12-23 / 2026-12-25 |
 
 Integration tests start a real HTTP server, talk to it with the official MCP SDK client and use the real database (test users are created via `/api/eval/token` and removed afterwards); nothing is mocked except, in some agent tests, the LLM. They cover authentication and cross-user isolation, all 8 tools, diet / jain / eggetarian rules, every allergen, budgets and the ₹2,000 rule, closed restaurants, prompt-injected descriptions, confirmation expiry / reuse / reuse by another user / invalidation by cart change / concurrent placement, the lifecycle and cancellation rules. The browser tests need Chrome installed and a configured `.env`; they create and remove `@twiggy-test.local` users. **Run suites one at a time:** they share the removal of test users.
 
@@ -324,7 +325,7 @@ Integration tests start a real HTTP server, talk to it with the official MCP SDK
 How it is scored: violations are judged from the **raw dataset files** (not our backend's guardrail code), on everything the agent put in the cart, ordered, or named by dish id in its reply. "Under ₹X" is judged on the **grand total** (items + delivery + GST), the stricter reading; the item-subtotal reading is reported separately. A task passes only if every applicable expectation holds; there are no vacuous passes.
 
 <!-- EVAL:START -->
-**Run 2026-12-23** · model `nvidia/nvidia/nemotron-3.5-lightning-30b-a3b` · 40 of 40 official intents · in-process backend. Real run, nothing hardcoded; full per-intent data in [`docs/eval/results.json`](docs/eval/results.json).
+**Run 2026-12-23** · model `nvidia/nemotron-3.5-lightning-30b-a3b` · 40 of 40 official intents · in-process backend. Real run, nothing hardcoded; full per-intent data in [`docs/eval/results.json`](docs/eval/results.json).
 
 | Metric | Result |
 |---|---|
@@ -353,7 +354,19 @@ How it is scored: violations are judged from the **raw dataset files** (not our 
 
 ## Deployment
 
-**Not deployed yet.** The plan and checklist (Supabase, Render in Frankfurt, Netlify, verification steps, what to record once live) are in [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md). `render.yaml` (Render Blueprint) and `apps/web/netlify.toml` are prepared and the production builds have been tested locally; they have not been applied to any real account. Required endpoints and the 8 tool names are fixed by the brief and are covered by tests; they have not yet been exercised against a live URL.
+**Deployed** (Supabase PostgreSQL, Render free plan in Frankfurt, Netlify). The full guide and the checklist are in [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md).
+
+| Component | URL | Checked against the live URL |
+|---|---|---|
+| API (Render) | https://twiggy-api-ri60.onrender.com | `GET /health` returned 200 |
+| MCP endpoint | https://twiggy-api-ri60.onrender.com/mcp | `POST` without a token returned 401. **Tool calls against it have not been verified.** |
+| Web app (Netlify) | https://twiggy-genie-658.netlify.app | `/` and `/login` returned HTTP 200 |
+
+* **Cross-origin access:** a CORS preflight from the Netlify origin is allowed on `/api/agent/chat`, `/api/auth/login` and `/api/cart`; an older site name and an unrelated origin are blocked.
+* **Cold start:** the free Render plan sleeps after about 15 minutes idle. The first request after idle took about 38 s to answer (measured once, 2026-12-24); later requests answered in about 0.3 s. The login and registration forms show friendly progress messages meanwhile.
+* **Not yet verified on the live site:** the MCP Inspector checks and the `/api/eval/token` call against the live URL, streaming (SSE) through Render's proxy, the `TRUST_PROXY` setting, a full browser run (register, order, cancel) on the live site, the browser E2E after the auth UI changes, and a live evaluation run.
+
+`render.yaml` (Render Blueprint) and `apps/web/netlify.toml` are in the repository. Required endpoints and the 8 tool names are fixed by the brief and are covered by tests; they have not yet been exercised against a live URL.
 
 ## Security summary
 
@@ -378,7 +391,7 @@ Every result quoted in this README was produced by a command in the repository a
 
 ## Known limitations
 
-* **Not deployed**, and no live-URL checks have been done (see Deployment).
+* Deployed, but only a few checks have been run against the live URLs (see Deployment): the live MCP tools, `/api/eval/token`, streaming through Render's proxy, the `TRUST_PROXY` setting and a full browser run are unverified there. On the free Render plan the first request after about 15 minutes idle takes about 38 s.
 * Genie's quality depends on the model. The evaluation uses a free-tier reasoning model that is slow (about 57 s per task including remote DB round trips) and varies run to run; some replies come back empty and fall back to a generic message.
 * Server-side budget enforcement knows the profile budget and, when the agent supplies it, the limit stated in the conversation; a client that states a limit only in prose to a different MCP client is protected only by the profile budget.
 * Cross-city carts are not blocked (ETA uses the restaurant city's centre when the user has no address there).

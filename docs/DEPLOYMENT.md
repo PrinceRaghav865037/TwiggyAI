@@ -2,15 +2,15 @@
 
 Target: **Supabase** (PostgreSQL) -> **Render** (Express API + MCP server at `/mcp`) -> **Netlify** (Next.js 16 web app).
 
-**Status: nothing is deployed, no production migration has been run by this guide, and no account has been connected.** Checkboxes stay unchecked until the step has really been done and verified. The README must not claim a live URL before section 7 is filled in.
+**Status (2026-12-25): the API is deployed on Render (https://twiggy-api-ri60.onrender.com) and the web app on Netlify (https://twiggy-genie-658.netlify.app), against the existing Supabase project. No production migration was run by this guide.** Only the checks marked done below have been run against the live URLs. Checkboxes stay unchecked until the step has really been done and verified, and the README must not claim more than section 7 records.
 
 ## Decisions (made by the project owner, 2026-12-23)
 
 | Decision | Value |
 |---|---|
 | Route | Dashboard (no CLI or MCP integration, no tokens shared) |
-| Render | Workspace **Personal**, plan **Free**, service name `twiggy-api` (the URL is `https://<name>.onrender.com`; if the name is taken Render adds a suffix, so copy the URL it shows) |
-| Netlify | Team **Personal**, site name `twiggy-genie` (expected origin `https://twiggy-genie.netlify.app`; confirm in the dashboard, names are first come first served) |
+| Render | Workspace **Personal**, plan **Free**, service name `twiggy-api`. Render added a suffix: the real URL is **https://twiggy-api-ri60.onrender.com** |
+| Netlify | Team **Personal**. The name `twiggy-genie` was already taken (names are global), so the site is **`twiggy-genie-658`** at **https://twiggy-genie-658.netlify.app** |
 | Database | The **existing** Supabase project (nothing to migrate or seed) |
 
 ## 1. Facts and evidence
@@ -25,14 +25,16 @@ Target: **Supabase** (PostgreSQL) -> **Render** (Express API + MCP server at `/m
 | The web app builds for production; a **Netlify** build without `NEXT_PUBLIC_API_URL` fails on purpose; the configured API URL is inlined and `localhost:4000` is absent from the client bundle | `next build` with and without `NETLIFY=true`; search of `.next/static` |
 | `render.yaml` is syntactically valid YAML with the intended fields | Parsed locally. **Not validated by Render** (`render blueprints validate` was not run: the Render CLI is not installed here) |
 
-### Not verifiable until a real deployment
+### Open items after deployment
 
-| Item | Why it is open |
+| Item | Status |
 |---|---|
-| Netlify build settings | Netlify's docs say the build command runs from the base directory (default: repository root) and that a monorepo site is configured with the **Package directory** (UI only). They give no Next.js value for a workspace layout, so only a real build proves `npm run build -w @twiggy/web`. The accepted form of `NODE_VERSION = "22"` is not shown in the pages read. |
+| Netlify build settings | The site serves pages (`/` and `/login` returned HTTP 200 on 2026-12-24), but the exact dashboard settings used for the build (Package directory, build command) are **not recorded or checked here**. Netlify's docs give no Next.js value for a workspace layout. |
 | `TRUST_PROXY` on Render | Render's documentation (pages read on 2026-12-23) does **not** state how many proxy hops precede the service or which `X-Forwarded-For` entry is the client. Section 5 gives an empirical test instead of a guess. |
 | `devDependencies` during Render's build | Not documented in the pages read, so the build command passes `--include=dev` explicitly. Render sets `NODE_ENV=production` at **runtime** only (per its environment-variable docs). |
-| Streaming through Render's proxy, cold start, Supabase reachability from Render | Untested. The code sends `X-Accel-Buffering: no` and `Cache-Control: no-transform`. |
+| Streaming (SSE) through Render's proxy | **Untested.** The code sends `X-Accel-Buffering: no` and `Cache-Control: no-transform`. |
+| Cold start on the free plan | **Measured once (2026-12-24): about 38 s** for the first request after a long idle; about 0.3 s afterwards. |
+| Supabase reachability from Render | **Works:** a login with an unknown email returns `401` after its database lookup (not `500`), 2026-12-24. |
 
 ### Database: completed versus pending (read-only checks, 2026-12-23)
 
@@ -91,7 +93,7 @@ Environment variables (Render dashboard; secrets never go in Git):
 | `PORT` | *not set: Render injects it* | no |
 | `DATABASE_URL` | Supabase transaction pooler (6543) | **yes** |
 | `DIRECT_URL` | Supabase session pooler (5432); only needed to run Prisma CLI commands from Render | **yes** |
-| `CORS_ORIGINS` | exact Netlify origin, e.g. `https://your-site.netlify.app` (comma-separate several; spaces and trailing slashes are tolerated) | no |
+| `CORS_ORIGINS` | exact Netlify origin: `https://twiggy-genie-658.netlify.app` (comma-separate several; spaces and trailing slashes are tolerated) | no |
 | `LLM_PROVIDER`, `LLM_BASE_URL`, `LLM_MODEL` | `nvidia`, `https://integrate.api.nvidia.com/v1`, `nvidia/nemotron-3.5-lightning-30b-a3b` | no |
 | `LLM_API_KEY` | your `nvapi-...` key | **yes** |
 | `LLM_MAX_TOKENS` | `1500` (about 3000 if replies come back empty) | no |
@@ -103,8 +105,9 @@ In production the server logs a warning (names only, never values) at start if `
 
 ## 5. Verify the live API (replace `$API`)
 
-- [ ] `curl $API/health` returns `{"ok":true,"service":"twiggy-api"}`
-- [ ] `curl -i -X POST $API/mcp` returns `401` with a `WWW-Authenticate` header
+- [x] `curl $API/health` returns 200 (verified 2026-12-23 and 2026-12-24; the response body was not recorded here, the expected body is `{"ok":true,"service":"twiggy-api"}`)
+- [x] `curl -i -X POST $API/mcp` returns `401` (verified 2026-12-23; the `WWW-Authenticate` header was not inspected live, it is covered by the local tests)
+- [x] CORS preflight from `https://twiggy-genie-658.netlify.app` on `/api/agent/chat`, `/api/auth/login` and `/api/cart` returns 204 with the exact `access-control-allow-origin`; the old origin `https://twiggy-genie.netlify.app` and `https://evil.example.com` get none (verified by `curl` OPTIONS requests, 2026-12-23)
 - [ ] `curl -X POST $API/api/eval/token -H "content-type: application/json" -d '{"diet":"veg","allergens":["peanuts"],"city":"Bangalore","budget":500}'` returns `{"token":"..."}`
 - [ ] `npx tsx --env-file=.env scripts/mcp-inspector-check.mts --base-url $API` (all 50 checks; needs `DATABASE_URL` locally because it removes its test users)
 - [ ] SSE through Render's proxy: `curl -N -X POST $API/api/agent/chat -H "Authorization: Bearer <token>" -H "content-type: application/json" -d '{"messages":[{"role":"user","content":"hello"}]}'` must print `event:` lines **as they happen**, not all at the end.
@@ -153,9 +156,10 @@ Netlify runs Next.js 16 through its own OpenNext adapter **automatically** ("zer
 
 | Item | Value | Verified on |
 |---|---|---|
-| API URL | _not deployed_ | |
-| MCP URL | _not deployed_ | |
-| Web URL | _not deployed_ | |
+| API URL | https://twiggy-api-ri60.onrender.com (`/health` returned 200) | 2026-12-23, 2026-12-24 |
+| MCP URL | https://twiggy-api-ri60.onrender.com/mcp (`POST` without a token returned 401; **tool calls not verified**) | 2026-12-23 |
+| Web URL | https://twiggy-genie-658.netlify.app (`/` and `/login` returned HTTP 200; no browser flow run on it) | 2026-12-24 |
+| Cold start (free plan) | first request after long idle about 38 s, then about 0.3 s | 2026-12-24 |
 | Production database | existing Supabase project (decision 2026-12-23); migration and seed already applied, see section 1 | 2026-12-23 (read-only checks) |
 | `mcp-inspector-check` against the live URL | _not run_ | |
 | Live evaluation run | _not run_ | |
@@ -164,7 +168,7 @@ Netlify runs Next.js 16 through its own OpenNext adapter **automatically** ("zer
 ## 8. Pre-submission
 
 - [ ] GitHub repository is public and contains no `.env`, key, token or database host (search the history, not just the tree).
-- [ ] `.env.example` has placeholders only.
+- [x] `.env.example` has placeholders only (secret scans of the working tree and the pushed history found no real key, password, host or project reference, 2026-12-23 and 2026-12-25).
 - [ ] README states the real live URLs and the real numbers from the live run.
 - [ ] The 8 tool names and `POST /api/eval/token` match the brief exactly.
 - [ ] `docs/mcp-verification.json` regenerated against the live URL.
