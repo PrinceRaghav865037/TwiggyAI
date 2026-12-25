@@ -1,4 +1,4 @@
-import { API_URL, ApiError, tokenStore } from "./api";
+import { API_URL, ApiError, networkError, tokenStore } from "./api";
 import type { AgentEvent, WireMessage } from "./chat";
 import { readSse } from "./sse";
 
@@ -18,7 +18,7 @@ export async function streamChat(messages: WireMessage[], onEvent: (e: AgentEven
     });
   } catch (e) {
     if ((e as Error)?.name === "AbortError") throw e;
-    throw new ApiError(0, "NETWORK", "Can't reach the Twiggy server. Check your connection and try again.");
+    throw networkError("POST", "/api/agent/chat", e);
   }
   if (!res.ok || !res.body) {
     let msg = `Genie is unavailable (${res.status}).`, code = "HTTP_ERROR";

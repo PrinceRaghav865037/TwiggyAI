@@ -12,6 +12,18 @@ export const tokenStore = {
   clear: () => window.localStorage.removeItem(TOKEN_KEY),
 };
 
+/** The only network-failure text a user ever sees. No hostnames or technical detail. */
+export const NETWORK_ERROR_MESSAGE = "We couldn't connect right now. Please check your connection and try again.";
+
+/**
+ * Builds the user-facing NETWORK error. The technical cause goes to the developer console only, and only
+ * the method, path and error text: never headers, the bearer token, the request body or the query string.
+ */
+export function networkError(method: string, path: string, cause: unknown): ApiError {
+  console.warn(`[twiggy] network request failed: ${method} ${path}`, cause instanceof Error ? `${cause.name}: ${cause.message}` : "unknown error");
+  return new ApiError(0, "NETWORK", NETWORK_ERROR_MESSAGE);
+}
+
 /** Backend error envelope: { error: { code, message, details? } } */
 export class ApiError extends Error {
   constructor(public status: number, public code: string, message: string, public details?: unknown) { super(message); }
@@ -28,15 +40,16 @@ function qs(q?: Query) {
 export async function request<T>(path: string, opts: { method?: string; body?: unknown; query?: Query; token?: string | null; signal?: AbortSignal } = {}): Promise<T> {
   const token = opts.token === undefined ? tokenStore.get() : opts.token;
   let res: Response;
+  const method = opts.method ?? (opts.body !== undefined ? "POST" : "GET");
   try {
     res = await fetch(`${API_URL}${path}${qs(opts.query)}`, {
-      method: opts.method ?? (opts.body !== undefined ? "POST" : "GET"),
+      method,
       headers: { "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}) },
       body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
       signal: opts.signal,
     });
-  } catch {
-    throw new ApiError(0, "NETWORK", "Can't reach the Twiggy server. Check your connection and try again.");
+  } catch (e) {
+    throw networkError(method, path, e);
   }
   const text = await res.text();
   let json: any = null;
