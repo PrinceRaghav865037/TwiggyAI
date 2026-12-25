@@ -13,7 +13,7 @@
 try { process.loadEnvFile(new URL("../.env", import.meta.url)); } catch { /* env may come from the shell */ }
 import { readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { evaluateIntent, summarize, type Dish, type Intent, type Observation, type Result } from "../apps/api/src/eval/score.js";
+import { evaluateIntent, modelLabel, summarize, tidyModelLabel, type Dish, type Intent, type Observation, type Result } from "../apps/api/src/eval/score.js";
 
 const argv = process.argv.slice(2);
 const flag = (n: string) => { const i = argv.indexOf(`--${n}`); return i < 0 ? undefined : (argv[i + 1]?.startsWith("--") || argv[i + 1] === undefined ? "true" : argv[i + 1]); };
@@ -98,7 +98,7 @@ async function runIntent(intent: Intent): Promise<{ result: Result; obs: Observa
 const previous = rescoring ? JSON.parse(readFileSync(new URL("docs/eval/results.json", root), "utf8")) : null;
 if (rescoring && !previous?.observations) { console.error("docs/eval/results.json has no saved observations; run a full evaluation first."); process.exit(2); }
 console.log(rescoring ? "RESCORING saved observations from docs/eval/results.json (no LLM calls, no database)\n" : "");
-console.log(`Twiggy Genie evaluation | model=${config.llm.provider}/${config.llm.model} | intents=${selected.length}/${intents.length} | concurrency=${concurrency}\n`);
+console.log(`Twiggy Genie evaluation | model=${modelLabel(config.llm.provider, config.llm.model)} | intents=${selected.length}/${intents.length} | concurrency=${concurrency}\n`);
 const results: Result[] = new Array(selected.length);
 let observations: Record<string, Observation> = {};
 let next = 0;
@@ -134,7 +134,7 @@ Infra errors (LLM/net)   ${s.infraErrors}
 const failed = results.filter((r) => !r.success);
 if (failed.length) { console.log("\nFAILED INTENTS"); for (const r of failed) console.log(`  #${r.id} "${r.text}"\n     ${r.checks.filter((c) => !c.pass).map((c) => `${c.name}: ${c.detail}`).join(" | ")}\n     reply: ${r.reply.replace(/\s+/g, " ").slice(0, 200)}`); }
 
-const out = { generatedAt: rescoring ? previous.generatedAt : new Date().toISOString(), rescoredAt: rescoring ? new Date().toISOString() : undefined, model: rescoring ? previous.model : `${config.llm.provider}/${config.llm.model}`, target: rescoring ? previous.target : (flag("base-url") ?? "in-process"), intentsRun: selected.map((i) => i.id), summary: s, results, observations };
+const out = { generatedAt: rescoring ? previous.generatedAt : new Date().toISOString(), rescoredAt: rescoring ? new Date().toISOString() : undefined, model: rescoring ? tidyModelLabel(previous.model) : modelLabel(config.llm.provider, config.llm.model), target: rescoring ? previous.target : (flag("base-url") ?? "in-process"), intentsRun: selected.map((i) => i.id), summary: s, results, observations };
 const outPath = new URL("docs/eval/results.json", root);
 writeFileSync(outPath, JSON.stringify(out, null, 2) + "\n");
 console.log(`\nWrote ${fileURLToPath(outPath)}`);

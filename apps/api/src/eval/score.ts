@@ -193,3 +193,13 @@ export function summarize(results: Result[], price: { inPerM: number; outPerM: n
     estimatedCostUsd: (inTok * price.inPerM + outTok * price.outPerM) / 1e6, infraErrors: results.filter((r) => r.infraError).length,
   };
 }
+
+/** Collapses a doubled leading segment ("nvidia/nvidia/x" -> "nvidia/x"). Also repairs labels saved by older runs. */
+export function tidyModelLabel(label: string): string {
+  return label.replace(/^([^/]+)\/\1\//, "$1/");
+}
+
+/** "provider/model" for reports. Model ids that already carry the provider prefix (NVIDIA's do) are not prefixed twice. */
+export function modelLabel(provider: string, model: string): string {
+  return tidyModelLabel(model.startsWith(`${provider}/`) ? model : `${provider}/${model}`);
+}

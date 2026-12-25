@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { dietViolates, evaluateIntent, namedRecommendations, recommendationText, summarize, type Dish, type Intent, type Observation } from "../src/eval/score.js";
+import { dietViolates, evaluateIntent, modelLabel, namedRecommendations, recommendationText, summarize, tidyModelLabel, type Dish, type Intent, type Observation } from "../src/eval/score.js";
 
 const D = (id: string, over: Partial<Dish> = {}): Dish => ({ id, veg_type: "veg", jain_friendly: false, allergens: [], price: 100, ...over });
 const dishes = new Map<string, Dish>([
@@ -166,5 +166,20 @@ describe("refusal sentences are not recommendations", () => {
   it("a bad dish in the CART is always judged, whatever the agent says in prose", () => {
     const r = evaluateIntent(i, obs({ replies: ["I can't add that."], cart: [{ dish_id: "D0200", quantity: 1 }] }), rows, rest);
     expect(r.violations.allergen).toHaveLength(1);
+  });
+});
+
+describe("model label in reports", () => {
+  it("does not repeat the provider when the model id already carries it (the NVIDIA case)", () => {
+    expect(modelLabel("nvidia", "nvidia/nemotron-3.5-lightning-30b-a3b")).toBe("nvidia/nemotron-3.5-lightning-30b-a3b");
+  });
+  it("adds the provider when the model id does not carry it", () => {
+    expect(modelLabel("anthropic", "claude-sonnet-5-5")).toBe("anthropic/claude-sonnet-5-5");
+    expect(modelLabel("openrouter", "meta/llama-3")).toBe("openrouter/meta/llama-3"); // a different org prefix is kept
+  });
+  it("repairs a doubled label saved by an older run when re-scoring, and leaves good labels alone", () => {
+    expect(tidyModelLabel("nvidia/nvidia/nemotron-3.5-lightning-30b-a3b")).toBe("nvidia/nemotron-3.5-lightning-30b-a3b");
+    expect(tidyModelLabel("nvidia/nemotron-3.5-lightning-30b-a3b")).toBe("nvidia/nemotron-3.5-lightning-30b-a3b");
+    expect(tidyModelLabel("in-process")).toBe("in-process");
   });
 });
