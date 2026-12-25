@@ -29,7 +29,8 @@ Target: **Supabase** (PostgreSQL) -> **Render** (Express API + MCP server at `/m
 
 | Item | Status |
 |---|---|
-| Netlify build settings | The site serves pages (`/` and `/login` returned HTTP 200 on 2026-12-24), but the exact dashboard settings used for the build (Package directory, build command) are **not recorded or checked here**. Netlify's docs give no Next.js value for a workspace layout. |
+| Netlify build settings | Recorded in section 6 (read from the Netlify API, 2026-12-25). The site serves pages (`/` and `/login` returned HTTP 200 on 2026-12-24) from deploy `676dd79`, built by hand (not by a push). A **push-triggered** build has not happened yet. |
+| Render auto-deploy and deployed commit | **Unverified.** `render.yaml` says `autoDeployTrigger: "off"`, but the dashboard setting was not read (no Render CLI or API key here) and the service may not have been created from the Blueprint. Check *Settings -> Build & Deploy -> Auto-Deploy* and the *Events* tab. |
 | `TRUST_PROXY` on Render | Render's documentation (pages read on 2026-12-23) does **not** state how many proxy hops precede the service or which `X-Forwarded-For` entry is the client. Section 5 gives an empirical test instead of a guess. |
 | `devDependencies` during Render's build | Not documented in the pages read, so the build command passes `--include=dev` explicitly. Render sets `NODE_ENV=production` at **runtime** only (per its environment-variable docs). |
 | Streaming (SSE) through Render's proxy | **Untested.** The code sends `X-Accel-Buffering: no` and `Cache-Control: no-transform`. |
@@ -82,7 +83,7 @@ All of the above came from read-only queries against the Supabase project that `
 | Build command | `npm ci --include=dev && npm run build` |
 | Start command | `npm run start -w @twiggy/api` |
 | Health check path | `/health` |
-| Auto-deploy | off (`autoDeployTrigger: "off"`) |
+| Auto-deploy | `autoDeployTrigger: "off"` in `render.yaml`. **The dashboard setting is unverified**: the file only applies if the service was created from the Blueprint, so confirm it under *Settings -> Build & Deploy -> Auto-Deploy*. |
 | Plan | `free` in the file. A free service **spins down after 15 minutes without traffic and takes about a minute to wake**. For the hidden tests either use a paid always-on instance type (pick it in the dashboard; plan IDs are in Render's Blueprint spec) or warm the service just before. |
 
 Environment variables (Render dashboard; secrets never go in Git):
@@ -139,12 +140,14 @@ Netlify runs Next.js 16 through its own OpenNext adapter **automatically** ("zer
 
 | Netlify UI setting | Value |
 |---|---|
-| Repository | the GitHub repository (only after you approve the push) |
+| Repository | `PrinceRaghav865037/TwiggyAI`, branch `main` (linked; a push to `main` starts a production build) |
 | **Package directory** | `apps/web` (UI only; cannot be set in the toml) |
 | Base directory | *(empty)* |
-| Build command | from `apps/web/netlify.toml` |
-| Publish directory | *(empty: the adapter sets it)* |
+| Build command | `npm run build -w @twiggy/web` (same as `apps/web/netlify.toml`) |
+| Publish directory | `apps/web/.next` |
 | Environment variable, **Builds** scope | `NEXT_PUBLIC_API_URL` = the Render URL, **no trailing slash**. Public by design: never put a secret in a `NEXT_PUBLIC_*` variable. |
+
+The first five rows (repository, package directory, base directory, build command, publish directory) are the values actually configured on the site, read through the Netlify API on 2026-12-25 (`repo_url`, `repo_branch`, `package_path`, `base`, `cmd`, `dir`; builds not stopped). `NEXT_PUBLIC_API_URL` was set and read back with the Netlify CLI on 2026-12-23. Whether `apps/web/.next` is required or merely accepted alongside the adapter was not tested.
 
 * `NEXT_PUBLIC_API_URL` is **inlined at build time**; changing it needs a new build. A Netlify build without it **fails on purpose** (`apps/web/next.config.mjs`) rather than shipping a site that calls `localhost`.
 * **Order:** the Render URL is needed for the Netlify build; the Netlify URL is then needed for Render's `CORS_ORIGINS` (restart the API after setting it).
