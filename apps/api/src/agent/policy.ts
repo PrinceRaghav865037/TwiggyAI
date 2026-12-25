@@ -13,7 +13,7 @@ const plainUserTexts = (t: LlmMessage[]): string[] =>
   t.filter((m) => m.role === "user").flatMap((m) =>
     typeof m.content === "string" ? [m.content] : m.content.every((b) => b.type === "text") ? m.content.map((b) => (b as { text: string }).text) : []);
 
-const UNIT = String.raw`(?!\s*(?:min|mins|minute|minutes|hour|hours|hr|hrs|people|persons|pax|km|kms|items?|dishes|portions?|calories?|cals?|kcal|grams?|gms?|g|mg|kgs?|ml|litres?|liters?)\b)`;
+const UNIT = String.raw`(?!\s*(?:(?:min|mins|minute|minutes|hour|hours|hr|hrs|people|persons|pax|km|kms|items?|dishes|portions?|calories?|cals?|kcal|grams?|gms?|g|mg|kgs?|ml|litres?|liters?)\b|%|per\s?cent\b))`;
 const LIMIT_WORDS = String.raw`(?:under|below|within|less than|lower than|up to|upto|at most|no more than|not more than|max(?:imum)?(?: of)?|budget\s*(?:of|is|around|about|:|=|-)?|(?:can |could |will |to )?spend(?:ing)?(?: up to| at most| max)?|keep (?:it|the total|the order|total)[^.\d]{0,40}?\b(?:to|at))`;
 const BEFORE = new RegExp(String.raw`\b${LIMIT_WORDS}\s*(?:rs\.?|inr|rupees|₹)?\s*(\d[\d,]*)(?!\d)${UNIT}`, "i"); // (?!\d): never backtrack into a shorter number ("under 450 mins" must not become 45)
 const AFTER = new RegExp(String.raw`(?:(?:₹|rs\.?\s*)\s*(\d[\d,]*)|\b(\d[\d,]*)\s*(?:rupees|rs\.?|inr))\s*(?:budget|max|limit|or less|or under|maximum|total|in total|overall|all[- ]in|including|incl\b)`, "i");

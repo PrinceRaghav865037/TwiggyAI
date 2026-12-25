@@ -83,8 +83,9 @@ export const api = {
   addToCart: (b: { dish_id: string; quantity?: number; allow_over_budget?: boolean; replace_cart?: boolean; max_total?: number }) => request<Cart>("/api/cart/items", { body: b }),
   // `maxTotal`: the limit the customer stated in chat. The server refuses a quantity INCREASE that pushes the grand total over it.
   setQuantity: (dishId: string, quantity: number, maxTotal?: number | null) => request<Cart>(`/api/cart/items/${encodeURIComponent(dishId)}`, { method: "PATCH", body: { quantity, ...(maxTotal ? { max_total: maxTotal } : {}) } }),
-  removeItem: (dishId: string) => request<Cart>(`/api/cart/items/${encodeURIComponent(dishId)}`, { method: "DELETE" }),
-  clearCart: () => request<Cart>("/api/cart", { method: "DELETE" }),
+  // `maxTotal` never blocks a removal; it only keeps the budget in the response the stricter (stated) one.
+  removeItem: (dishId: string, maxTotal?: number | null) => request<Cart>(`/api/cart/items/${encodeURIComponent(dishId)}`, { method: "DELETE", query: { max_total: maxTotal ?? undefined } }),
+  clearCart: (maxTotal?: number | null) => request<Cart>("/api/cart", { method: "DELETE", query: { max_total: maxTotal ?? undefined } }),
 
   // `maxTotal` is the customer's stated limit; the server refuses to issue a confirmation above it unless `allowOverBudget` (the customer's own explicit click).
   previewOrder: (maxTotal?: number | null, allowOverBudget = false) => request<Preview>("/api/orders/preview", { method: "POST", body: { ...(maxTotal ? { max_total: maxTotal } : {}), ...(allowOverBudget ? { allow_over_budget: true } : {}) } }),

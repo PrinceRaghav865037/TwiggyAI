@@ -34,7 +34,9 @@ export function GenieProvider({ children }: { children: ReactNode }) {
         commit((s) => applyEvent(s, e));
         // The agent attaches the customer's limit to cart calls in code, so the trace carries the value actually enforced.
         if (e.type === "tool_call" && typeof e.input?.max_total === "number") setLimit(e.input.max_total);
-        if (e.type === "done") setLimit(e.stated_limit ?? null); // the limit the customer stated; the cart panel shows the stricter budget
+        // A number means the agent found a stated limit in this conversation. null means none was stated in it, which must NOT
+        // wipe a limit restored from an earlier visit (the chat itself does not survive a reload; the limit does).
+        if (e.type === "done" && typeof e.stated_limit === "number") setLimit(e.stated_limit);
         if (e.type === "tool_result" && CART_TOOLS.has(e.name)) void refresh();
       }, ac.signal);
     } catch (e) {

@@ -5,6 +5,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { api, ApiError, tokenStore } from "./api";
+import { limitStore } from "./limitStore";
 import type { User } from "./types";
 
 interface AuthCtx {
@@ -27,7 +28,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const signIn = useCallback(async (email: string, password: string) => { const r = await api.login({ email, password }); tokenStore.set(r.token); setUser(r.user); }, []);
   const signUp = useCallback(async (b: Parameters<typeof api.register>[0]) => { const r = await api.register(b); tokenStore.set(r.token); setUser(r.user); }, []);
-  const signOut = useCallback(async () => { try { await api.logout(); } catch { /* token may already be dead */ } tokenStore.clear(); setUser(null); }, []);
+  const signOut = useCallback(async () => {
+    try { await api.logout(); } catch { /* token may already be dead */ }
+    if (user) limitStore.clear(user.id); // a remembered spending limit never outlives the session
+    tokenStore.clear(); setUser(null);
+  }, [user]);
 
   const value = useMemo(() => ({ user, loading, signIn, signUp, signOut, setUser }), [user, loading, signIn, signUp, signOut]);
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;

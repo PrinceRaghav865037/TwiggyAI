@@ -113,7 +113,7 @@ export async function addToCart(user: AuthUser, raw: unknown) {
       if (existing) await tx.cartItem.delete({ where: { id: existing.id } });
       if (current.length <= 1) await tx.cart.update({ where: { id: cart.id }, data: { restaurantId: null } });
       await bumpCart(tx, user.id);
-      return viewCart(user, tx);
+      return viewCart(user, tx, a.max_total); // the response must keep reporting the stricter (stated) limit
     }
     if (newQty > MAX_LINE_QTY) throw new AppError("INVALID_INPUT", `Maximum ${MAX_LINE_QTY} of one dish per order`);
 
@@ -158,17 +158,18 @@ export async function addToCart(user: AuthUser, raw: unknown) {
   }, TX_OPTIONS);
 }
 
-export async function removeFromCart(user: AuthUser, dishId: string) {
-  return addToCart(user, { dish_id: dishId, quantity: 0, mode: "set" });
+/** `statedLimit` only affects the budget the response reports; removing items is never blocked. */
+export async function removeFromCart(user: AuthUser, dishId: string, statedLimit?: number | null) {
+  return addToCart(user, { dish_id: dishId, quantity: 0, mode: "set", ...(statedLimit ? { max_total: statedLimit } : {}) });
 }
 
-export async function clearCart(user: AuthUser) {
+export async function clearCart(user: AuthUser, statedLimit?: number | null) {
   const prisma = getPrisma();
   return prisma.$transaction(async (tx) => {
     const cart = await getOrCreateCart(tx, user.id);
     await tx.cartItem.deleteMany({ where: { cartId: cart.id } });
     await tx.cart.update({ where: { id: cart.id }, data: { restaurantId: null } });
     await bumpCart(tx, user.id);
-    return viewCart(user, tx);
+    return viewCart(user, tx, statedLimit);
   }, TX_OPTIONS);
 }

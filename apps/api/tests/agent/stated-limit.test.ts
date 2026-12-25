@@ -128,3 +128,20 @@ describe("parseLimit does not mistake other numbers for a spending limit", () =>
     ["under 450 rupees", 450],
   ])("%j -> %s", (text, want) => expect(parseLimit(text)).toBe(want));
 });
+
+describe("a number followed by % or 'percent' is never a spending limit", () => {
+  it.each([
+    "100% veg", "keep it simple to 100% veg", "50 percent spice", "keep it at 50 percent spice", "100% vegan", "budget 100% vegan",
+    "under 100% sugar", "make it 100 percent vegetarian", "within 75 per cent organic", "at most 90% oil free",
+  ])("%j is not a limit", (text) => expect(parseLimit(text)).toBeNull());
+
+  it.each([
+    ["under 300, 100% veg", 300],
+    ["100% veg under 300", 300],
+    ["budget 300, 50 percent spice", 300],
+    ["something 100% vegan, total budget of ₹250 including delivery and GST", 250],
+    ["keep it at 250 including delivery", 250],
+    ["I have ₹250 total", 250],
+    ["under 250 rupees", 250],
+  ])("a genuine budget next to a percentage still works: %j -> %s", (text, want) => expect(parseLimit(text)).toBe(want));
+});

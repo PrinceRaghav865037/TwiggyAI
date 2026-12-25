@@ -42,17 +42,16 @@ export function apiRouter(agent: AgentDeps = {}): Router {
     res.json(await catalogue.getMenu(me(req), { ...coerceQuery(req.query), restaurant_id: String(req.params.id) })));
 
   // Optional ?max_total=<rupees>: the limit the customer stated in chat. It only tightens the reported budget; invalid values are ignored.
-  r.get("/cart", async (req, res) => {
-    const n = Number(req.query.max_total);
-    res.json(await cart.viewCart(me(req), undefined, Number.isFinite(n) && n > 0 && n <= 1_000_000 ? n : undefined));
-  });
+  const limitOf = (req: { query: Record<string, unknown> }) => { const n = Number(req.query.max_total); return Number.isFinite(n) && n > 0 && n <= 1_000_000 ? n : undefined; };
+  r.get("/cart", async (req, res) => res.json(await cart.viewCart(me(req), undefined, limitOf(req))));
   r.post("/cart/items", async (req, res) => res.json(await cart.addToCart(me(req), req.body)));
   // Quantity changes go through the same guarded path as adds. The body may carry `max_total` (the customer's stated limit,
   // compared with the GRAND total incl. delivery + GST): an INCREASE that crosses it is refused with BUDGET_EXCEEDED.
   r.patch("/cart/items/:dishId", async (req, res) =>
     res.json(await cart.addToCart(me(req), { ...req.body, dish_id: String(req.params.dishId), mode: "set" })));
-  r.delete("/cart/items/:dishId", async (req, res) => res.json(await cart.removeFromCart(me(req), String(req.params.dishId))));
-  r.delete("/cart", async (req, res) => res.json(await cart.clearCart(me(req))));
+  // Removal and clear are never blocked by a limit; ?max_total only keeps the reported budget correct.
+  r.delete("/cart/items/:dishId", async (req, res) => res.json(await cart.removeFromCart(me(req), String(req.params.dishId), limitOf(req))));
+  r.delete("/cart", async (req, res) => res.json(await cart.clearCart(me(req), limitOf(req))));
 
   r.post("/orders/preview", async (req, res) => res.json(await orders.previewOrder(me(req), req.body)));
   r.post("/orders", async (req, res) => res.status(201).json(await orders.placeOrder(me(req), req.body)));

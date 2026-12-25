@@ -5,6 +5,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api, ApiError } from "./api";
 import { useAuth } from "./auth";
+import { limitStore } from "./limitStore";
 import type { Cart } from "./types";
 
 interface CartCtx {
@@ -29,11 +30,28 @@ export function CartProvider({ children }: { children: ReactNode }) {
   const [open, setOpen] = useState(false);
 
   const limit = useRef<number | null>(null); // a ref so refresh() never reads a stale value from an older render
-  const setLimit = useCallback((n: number | null) => { limit.current = n; }, []);
+  const uid = useRef<string | null>(null);   // whose limit `limit` is: it is only ever stored under this user's key
+  const setLimit = useCallback((n: number | null) => {
+    limit.current = n;
+    if (uid.current) { if (n) limitStore.set(uid.current, n); else limitStore.clear(uid.current); }
+  }, []);
   const refresh = useCallback(async () => {
     try { setCart(await api.cart(limit.current)); setError(null); } catch (e) { setError(errMsg(e)); }
   }, []);
-  useEffect(() => { if (user) void refresh(); else setCart(null); }, [user, refresh]);
+  useEffect(() => {
+    // Restore THIS user's remembered limit (and nobody else's) before the first cart fetch, so a page reload keeps it.
+    // Only on a change of user, so editing the profile doesn't reset a limit held in memory.
+    const id = user?.id ?? null;
+    if (uid.current !== id) {
+      // A limit set while nobody was identified yet (same session, before the profile finished loading) is kept and then
+      // remembered for this user; any other change of user starts from THAT user's own stored value, or none.
+      const carried = uid.current === null ? limit.current : null;
+      uid.current = id;
+      limit.current = id ? (carried ?? limitStore.get(id)) : null;
+      if (id && carried) limitStore.set(id, carried);
+    }
+    if (user) void refresh(); else setCart(null);
+  }, [user, refresh]);
 
   const run = useCallback(async (fn: () => Promise<Cart>): Promise<Cart | null> => {
     setBusy(true);
@@ -52,8 +70,8 @@ export function CartProvider({ children }: { children: ReactNode }) {
     cart, error, busy, open, setOpen, refresh, setLimit, getLimit: () => limit.current,
     add: (id, o) => run(() => api.addToCart({ dish_id: id, quantity: 1, replace_cart: o?.replace, allow_over_budget: o?.allowOverBudget, ...(limit.current ? { max_total: limit.current } : {}) })),
     setQty: async (id, q) => { await run(() => (limit.current ? api.setQuantity(id, q, limit.current) : api.setQuantity(id, q))); },
-    remove: async (id) => { await run(() => api.removeItem(id)); },
-    clear: async () => { await run(() => api.clearCart()); },
+    remove: async (id) => { await run(() => (limit.current ? api.removeItem(id, limit.current) : api.removeItem(id))); },
+    clear: async () => { await run(() => (limit.current ? api.clearCart(limit.current) : api.clearCart())); },
   }), [cart, error, busy, open, refresh, setLimit, run]);
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
