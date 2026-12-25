@@ -170,7 +170,13 @@ sequenceDiagram
   end
 ```
 
-`add_to_cart` and `preview_order` also accept `max_total`, the spending limit the customer states ("under 300"). It is compared with the grand total; a violating addition is refused (`BUDGET_EXCEEDED` with the highest affordable item price) and `preview_order` issues **no** confirmation id for a cart over it. `allow_over_budget` overrides only after explicit customer consent.
+`add_to_cart`, `view_cart` and `preview_order` also accept an optional `max_total`, the spending limit the customer states ("under ₹250 including delivery and GST"); REST has the same inputs (`PATCH /api/cart/items/:id` and `POST /api/cart/items` bodies, `POST /api/orders/preview` body, `GET /api/cart?max_total=`). Rules:
+
+* It is compared with the **grand total** (items + ₹25 delivery + 5% GST), exactly as the profile budget is.
+* The **stricter** of the profile budget and `max_total` wins (`effectiveLimit()` in `domain/pricing.ts`); `max_total` can only tighten. `budget.source` (`profile` or `stated`) says which one is reported in cart and preview outputs.
+* A violating addition or quantity increase is refused (`BUDGET_EXCEEDED` with the highest affordable item price) and `preview_order` issues **no** confirmation id for a cart over it. `allow_over_budget` overrides only after explicit customer consent; the confirmation is then stored with `requiresOverBudgetAck` and `place_order` additionally demands `acknowledge_over_budget` (`place_order` never needs the number itself).
+* `view_cart` / `GET /api/cart` only *report* against the limit; they enforce nothing new.
+* The server cannot know a limit the client does not send. The Genie agent parses the limit from the customer's own plain messages across the **full** transcript (before history trimming, `statedLimitFromRaw`) and attaches it in code to `add_to_cart`, `view_cart` and `preview_order`, taking the minimum with anything the model supplied. The web app sends it on its own Preview, add and quantity calls.
 
 ---
 
@@ -182,7 +188,7 @@ sequenceDiagram
 | Allergens (normalised names, plus a dish-name keyword scan that fails closed) | filter | refuse | re-check | re-check | **re-check (authoritative)** | prompt |
 | Closed restaurant / unavailable dish | hide | refuse | re-check | re-check | **re-check** | |
 | Profile budget | | refuse (needs `allow_over_budget`) | shown | flagged | needs `acknowledge_over_budget` | gate |
-| Stated limit (`max_total`) | | refuse | | **no confirmation issued** | | attached in code |
+| Stated limit (`max_total`; the stricter of it and the profile budget wins) | | refuse an add or quantity increase over it | shown (`budget.source`) | **no confirmation issued** (flagged if the customer chose to go over) | needs `acknowledge_over_budget` if flagged | attached in code from the whole conversation |
 | Total above ₹2,000 | | | flagged | flagged | needs `acknowledge_high_value` | gate |
 | Valid confirmation | | | | issues it | **required** | gate |
 
@@ -274,7 +280,9 @@ Next.js (App Router), React, Tailwind. It talks only to the REST and SSE endpoin
 
 * **State:** `AuthProvider` (session token in `localStorage`), `CartProvider` (caches the server cart, refetches after any mutation, including mutations made by the agent), `GenieProvider` (chat state; survives navigation).
 * **Chat:** a pure state machine (`lib/chat.ts`) folds SSE events into UI items (assistant text, tool rows with running / done / refused / blocked status, rich restaurant and dish cards, preview card). The confirm card appears only while the latest cart-affecting step is a fresh, unexpired `preview_order`.
-* **Manual checkout:** cart panel -> `POST /orders/preview` -> modal with expiry countdown and acknowledgement checkboxes -> `POST /orders` with the server's confirmation id.
+* **Manual checkout:** cart panel -> `POST /orders/preview` (carrying the stated limit, if any) -> modal with expiry countdown and acknowledgement checkboxes -> `POST /orders` with the server's confirmation id. If the server refuses the preview because the cart is over the customer's stated limit, the modal says so and offers an explicit "go over my limit" button; that asks the server for a flagged confirmation, and placing it still needs the over-budget acknowledgement tick.
+* **Stated limit in the UI:** `GenieProvider` records the limit the agent reports (tool inputs and the `done.stated_limit` event) in `CartProvider`. Add and quantity calls send it, and after every cart change the cart is re-fetched with it, so the panel never falls back to the profile budget. The server stays authoritative; the UI only sends what it knows.
+* **Tool trace (`ToolTrace`, `lib/toolSummary.ts`):** each step shows a plain-language title and status; expanding it shows one to three short sentences built from the structured result. Raw JSON, tool names, arguments, ids and confirmation tokens are never rendered. A refused step shows a fixed sentence chosen by the error **code** (`ERROR_TEXT`, with a generic fallback); the backend's message is never displayed because it is written for the model. A test reads `apps/api/src/errors.ts` and fails if any backend code lacks a sentence.
 * **Tracking:** polls active orders every 5 s and renders the lifecycle timeline; cancellation errors from the backend are shown verbatim.
 * **Safety in the UI:** all backend and model text is rendered as React text nodes (never `dangerouslySetInnerHTML`); a test injects `<img onerror>` through a restaurant description and verifies nothing executes.
 
@@ -284,10 +292,10 @@ Next.js (App Router), React, Tailwind. It talks only to the REST and SSE endpoin
 
 | Layer | What | Notes |
 |---|---|---|
-| Unit | normalisers, eligibility, pricing, ETA, hours, crypto, injection stripping, policy, gate, history, LLM providers, scorer | no network |
+| Unit | normalisers, eligibility, pricing (including `effectiveLimit`), ETA, hours, crypto, injection stripping, policy (including stated-limit parsing and its false positives), gate, history, LLM providers, scorer | no network |
 | Integration | auth, isolation, all 8 MCP tools via the official MCP client, confirmation expiry / reuse / invalidation / races, guardrails, lifecycle, budget limit | **real HTTP server and real PostgreSQL**; users via `/api/eval/token`, removed afterwards |
 | Agent | loop, gate, corrections with a scripted model and a fake MCP; real flows with a scripted model on the real stack | |
-| Web | SSE parser, chat state machine, components | happy-dom |
+| Web | SSE parser, chat state machine, components, tool trace (exact rendered text), stated-limit UI paths | happy-dom |
 | Browser E2E | real Chrome against the real stack with a scripted model; opt-in run with the real model | Playwright |
 | Evaluation | 40 official intents through the real agent, scored from the raw dataset files | `scripts/eval.mts` |
 | MCP client | tool discovery, auth, errors, isolation and confirmation through the official MCP Inspector CLI | `scripts/mcp-inspector-check.mts` |

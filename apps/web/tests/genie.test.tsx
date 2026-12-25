@@ -32,7 +32,8 @@ describe("Genie chat", () => {
     const trace = await screen.findByTestId("tool-trace");
     expect(trace).toHaveAttribute("data-tool", "search_restaurants");
     expect(trace).toHaveAttribute("data-status", "ok");
-    expect(trace).toHaveTextContent("search_restaurants(query=paneer, max_price=250)");
+    expect(trace).toHaveTextContent("Searching restaurants"); // plain-language title,
+    expect(trace).not.toHaveTextContent(/search_restaurants|query=|max_price/); // never the raw tool call
     expect(await screen.findByText("I found a ₹200 Paneer Tikka.")).toBeInTheDocument();
   });
 
@@ -84,7 +85,7 @@ describe("Genie chat", () => {
     renderApp(<Genie />);
     await say("hmm paneer maybe");
     expect(await screen.findByTestId("tool-trace")).toHaveAttribute("data-status", "blocked");
-    expect(screen.getByText(/blocked by safety gate/)).toBeInTheDocument();
+    expect(screen.getByText("needs your OK")).toBeInTheDocument();
   });
 
   it("renders restaurant text as plain text, never as HTML (prompt-injection hardening)", async () => {

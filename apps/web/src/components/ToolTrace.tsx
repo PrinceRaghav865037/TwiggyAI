@@ -1,34 +1,39 @@
 "use client";
 import { useState } from "react";
 import type { ChatItem } from "@/lib/chat";
+import { summarizeTool, TOOL_TITLE } from "@/lib/toolSummary";
 import { cx } from "./ui";
 
 type Tool = Extract<ChatItem, { kind: "tool" }>;
-const LABEL: Record<string, string> = {
-  search_restaurants: "Searching restaurants", get_menu: "Reading the menu", add_to_cart: "Adding to cart", view_cart: "Checking your cart",
-  preview_order: "Preparing order preview", place_order: "Placing your order", track_order: "Tracking your order", cancel_order: "Cancelling your order",
-};
 const STATUS = {
-  running: { text: "running", cls: "bg-amber-100 text-amber-800" },
+  running: { text: "in progress", cls: "bg-amber-100 text-amber-800" },
   ok: { text: "done", cls: "bg-green-100 text-green-800" },
-  error: { text: "refused", cls: "bg-red-100 text-red-800" },
-  blocked: { text: "blocked by safety gate", cls: "bg-red-100 text-red-800" },
+  error: { text: "couldn't do that", cls: "bg-red-100 text-red-800" },
+  blocked: { text: "needs your OK", cls: "bg-red-100 text-red-800" },
 } as const;
 
-/** Visible tool-call trace: what Genie asked the backend to do, and how it ended. */
+/**
+ * Visible progress for what Genie is doing. Customers see a plain-language title, a status and (on click) a short
+ * readable summary. Raw tool names, arguments and backend JSON are deliberately never rendered here.
+ * The data-* attributes are for tests and tooling only.
+ */
 export function ToolTrace({ tool }: { tool: Tool }) {
   const [open, setOpen] = useState(false);
   const st = STATUS[tool.status];
-  const args = Object.entries(tool.input).map(([k, v]) => `${k}=${typeof v === "string" ? v : JSON.stringify(v)}`).join(", ");
+  const lines = summarizeTool(tool);
+  const expandable = lines.length > 0;
   return (
     <div className="my-1 rounded-xl border border-stone-200 bg-stone-50 text-xs" data-testid="tool-trace" data-tool={tool.name} data-status={tool.status}>
-      <button className="flex w-full items-center gap-2 px-3 py-2 text-left" onClick={() => setOpen(!open)} aria-expanded={open}>
+      <button type="button" className={cx("flex w-full items-center gap-2 px-3 py-2 text-left", !expandable && "cursor-default")} onClick={() => expandable && setOpen(!open)} aria-expanded={expandable ? open : undefined}>
         <span aria-hidden className={tool.status === "running" ? "animate-pulse" : ""}>⚙️</span>
-        <span className="font-semibold text-stone-700">{LABEL[tool.name] ?? tool.name}</span>
-        <code className="truncate text-stone-500">{tool.name}({args})</code>
-        <span className={cx("ml-auto shrink-0 rounded-full px-2 py-0.5 font-medium", st.cls)}>{st.text}</span>
+        <span className="font-semibold text-stone-700">{TOOL_TITLE[tool.name] ?? "Working on it"}</span>
+        <span className={cx("ml-auto shrink-0 rounded-full px-2 py-0.5 font-medium", st.cls)} role={tool.status === "running" ? "status" : undefined}>{st.text}</span>
       </button>
-      {open && <pre className="max-h-56 overflow-auto whitespace-pre-wrap break-words border-t border-stone-200 px-3 py-2 text-[11px] text-stone-600">{tool.data === undefined ? "…" : JSON.stringify(tool.data, null, 2)}</pre>}
+      {open && expandable && (
+        <ul className="space-y-1 border-t border-stone-200 px-3 py-2 text-[12px] text-stone-600">
+          {lines.map((l, i) => <li key={i}>{l}</li>)}
+        </ul>
+      )}
     </div>
   );
 }
