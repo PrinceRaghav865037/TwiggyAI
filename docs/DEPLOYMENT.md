@@ -29,8 +29,8 @@ Target: **Supabase** (PostgreSQL) -> **Render** (Express API + MCP server at `/m
 
 | Item | Status |
 |---|---|
-| Netlify build settings | Recorded in section 6 (read from the Netlify API, 2026-12-25). The site serves pages (`/` and `/login` returned HTTP 200 on 2026-12-24) from deploy `676dd79`, built by hand (not by a push). A **push-triggered** build has not happened yet. |
-| Render auto-deploy and deployed commit | **Unverified.** `render.yaml` says `autoDeployTrigger: "off"`, but the dashboard setting was not read (no Render CLI or API key here) and the service may not have been created from the Blueprint. Check *Settings -> Build & Deploy -> Auto-Deploy* and the *Events* tab. |
+| Netlify build settings and deploys | Recorded in section 6 (read from the Netlify API on 2026-12-25 and again on 2026-12-26). Production is deploy `6b2e5ab8` for commit `a705cb7` on `main`, state `ready` (created 2026-12-25 11:59 UTC; it was started by pushing that commit, which was watched at the time). The deploy before it, `6b2c15cd`, is for `676dd79` (created 2026-12-23 18:41 UTC). Builds are not stopped, so a push to `main` starts a production build. The pages `/` and `/login` returned HTTP 200 on 2026-12-24; no browser flow has been run on the live site. |
+| Render auto-deploy and deployed commit | **Unverified.** `render.yaml` says `autoDeployTrigger: "off"`, but the dashboard setting was not read (no Render CLI or API key here) and the service may not have been created from the Blueprint. Check the service's **Settings** page, setting **Auto-Deploy** (Render's documentation lists the values *On Commit*, *After CI Checks Pass* and *Off*), and its **Deploys** page for the live deploy. How to redeploy by hand is in section 4. |
 | `TRUST_PROXY` on Render | Render's documentation (pages read on 2026-12-23) does **not** state how many proxy hops precede the service or which `X-Forwarded-For` entry is the client. Section 5 gives an empirical test instead of a guess. |
 | `devDependencies` during Render's build | Not documented in the pages read, so the build command passes `--include=dev` explicitly. Render sets `NODE_ENV=production` at **runtime** only (per its environment-variable docs). |
 | Streaming (SSE) through Render's proxy | **Untested.** The code sends `X-Accel-Buffering: no` and `Cache-Control: no-transform`. |
@@ -83,7 +83,7 @@ All of the above came from read-only queries against the Supabase project that `
 | Build command | `npm ci --include=dev && npm run build` |
 | Start command | `npm run start -w @twiggy/api` |
 | Health check path | `/health` |
-| Auto-deploy | `autoDeployTrigger: "off"` in `render.yaml`. **The dashboard setting is unverified**: the file only applies if the service was created from the Blueprint, so confirm it under *Settings -> Build & Deploy -> Auto-Deploy*. |
+| Auto-deploy | `autoDeployTrigger: "off"` in `render.yaml`. **The dashboard setting is unverified**: the file only applies if the service was created from the Blueprint, so confirm it on the service's **Settings** page under **Auto-Deploy**. If it is *Off*, a push does **not** redeploy the API: see "Redeploying the API by hand" below. |
 | Plan | `free` in the file. A free service **spins down after 15 minutes without traffic and takes about a minute to wake**. For the hidden tests either use a paid always-on instance type (pick it in the dashboard; plan IDs are in Render's Blueprint spec) or warm the service just before. |
 
 Environment variables (Render dashboard; secrets never go in Git):
@@ -103,6 +103,26 @@ Environment variables (Render dashboard; secrets never go in Git):
 | `CONFIRMATION_TTL_SECONDS`, `SIM_STEP_SECONDS`, `AGENT_*`, `LLM_TIMEOUT_MS`, `ENFORCE_OPEN_HOURS`, `AGENT_MCP_URL` | leave unset (defaults) | no |
 
 In production the server logs a warning (names only, never values) at start if `DATABASE_URL`, `CORS_ORIGINS` or `LLM_API_KEY` is missing.
+
+### Redeploying the API by hand (when Auto-Deploy is off or unverified)
+
+A push to `main` always builds the web app on Netlify (verified, section 6). It does **not** necessarily redeploy the API: `render.yaml` says `autoDeployTrigger: "off"`, and the dashboard setting was never read. After any push that changes `apps/api` or `packages/shared`, redeploy the API yourself. Steps, from Render's deploy documentation (https://render.com/docs/deploys, read 2026-12-26; the button names were not checked in the live dashboard):
+
+1. **Push first.** Render builds from GitHub, not from your machine.
+2. Render dashboard, workspace *Personal*, service `twiggy-api`, its **Deploys** page, then the **Manual Deploy** dropdown, then **Deploy latest commit** (deploys the newest commit on the linked branch).
+   * **Deploy a specific commit** also works, but Render's page says it **disables automatic deploys** for the service: do not use it unless you mean that.
+   * **Clear build cache & deploy** is the same with a clean build cache; use it if a build misbehaves.
+   * **Restart service** redeploys the commit that is **already live**, so it does **not** pick up new code.
+3. Wait until the Deploys page shows the new deploy as live, and check that the live deploy is the commit you pushed.
+4. Verify (replace nothing; these are the real URLs):
+   * `curl https://twiggy-api-ri60.onrender.com/health` returns 200 with `{"ok":true,"service":"twiggy-api"}`.
+   * `curl -s -o /dev/null -w "%{http_code}" -X POST https://twiggy-api-ri60.onrender.com/mcp` prints `401` (no token).
+   * On the free plan the first request after a deploy or a long idle can take about 38 s (measured 2026-12-24).
+5. A deploy runs the build and start commands only. It runs **no** database migration.
+
+Other ways, per the same page: the Render CLI (`render deploys create`), a deploy hook URL (Settings, **Deploy Hook**; that URL is a secret, treat it like a password) and the API. To make pushes deploy on their own, set **Auto-Deploy** to *On Commit*; that changes production configuration, and if the service is managed by the Blueprint, `autoDeployTrigger` in `render.yaml` should be changed to match. The page I read does not describe how Blueprint syncing treats a dashboard change, so that interaction is unverified.
+
+**Both halves of a release.** The web app (Netlify) and the API (Render) are released separately. A newer web app can run against an older API: optional features fall back, but the pieces that need the new API are ignored until it is redeployed. For the 25 and 26 Dec commits that means the limit shown by `GET /api/cart?max_total=` and the `restored_limit` hint sent to the agent. Redeploy the API in the same sitting as the push.
 
 ## 5. Verify the live API (replace `$API`)
 
@@ -161,7 +181,7 @@ The first five rows (repository, package directory, base directory, build comman
 |---|---|---|
 | API URL | https://twiggy-api-ri60.onrender.com (`/health` returned 200) | 2026-12-23, 2026-12-24 |
 | MCP URL | https://twiggy-api-ri60.onrender.com/mcp (`POST` without a token returned 401; **tool calls not verified**) | 2026-12-23 |
-| Web URL | https://twiggy-genie-658.netlify.app (`/` and `/login` returned HTTP 200; no browser flow run on it) | 2026-12-24 |
+| Web URL | https://twiggy-genie-658.netlify.app (`/` and `/login` returned HTTP 200; no browser flow run on it). Production deploy `6b2e5ab8` = commit `a705cb7`, state `ready`, per the Netlify API | 2026-12-24 (pages), 2026-12-26 (deploy) |
 | Cold start (free plan) | first request after long idle about 38 s, then about 0.3 s | 2026-12-24 |
 | Production database | existing Supabase project (decision 2026-12-23); migration and seed already applied, see section 1 | 2026-12-23 (read-only checks) |
 | `mcp-inspector-check` against the live URL | _not run_ | |
@@ -185,4 +205,4 @@ The first five rows (repository, package directory, base directory, build comman
 4. **Confirmation security** (3 min): sequence diagram; the atomic consume; tests for expiry, reuse, cart change, other user, races.
 5. **Guardrails and prompt injection** (3 min): eligibility function, each layer calling it, the 8 injected restaurants, plain-text rendering.
 6. **MCP from an external client** (2 min): Inspector against `/mcp`, auth failures, the 8 tools.
-7. **Evaluation honesty** (2 min): 35/40, 0 violations, the failures and why, variance across runs.
+7. **Evaluation honesty** (2 min): 35/40 on the 2026-12-23 run (earlier prompt and parser, **not rerun on the latest code**), 0 violations, the failures and why, variance across runs.
