@@ -28,7 +28,7 @@ export const initialChat: ChatState = { items: [], history: [], busy: false, pen
 
 export type AgentEvent =
   | { type: "text"; text: string }
-  | { type: "tool_call"; id: string; name: string; input: Record<string, unknown> }
+  | { type: "tool_call"; id: string; name: string; input: Record<string, unknown>; stated_limit?: number }
   | { type: "tool_result"; id: string; name: string; ok: boolean; code?: string; data: unknown; blocked?: boolean }
   | { type: "error"; code: string; message: string; retry_after_seconds?: number }
   | { type: "done"; messages: WireMessage[]; stated_limit?: number | null };

@@ -23,13 +23,13 @@ describe("the customer's stated limit is enforced by code, not by the model", ()
     expect(mcp.calls).toEqual([{ name: "add_to_cart", args: { dish_id: "D1", max_total: 300 } }, { name: "preview_order", args: { max_total: 300 } }]);
     expect(ev.filter((e) => e.type === "tool_call").map((e: any) => e.input.max_total)).toEqual([300, 300]);
   });
-  it("the model cannot loosen the limit, only tighten it", async () => {
+  it("the model cannot change the limit, neither loosen nor tighten it: only the customer's own words count", async () => {
     const mcp = new FakeMcp(() => ({ data: {} }));
     await run(llm({ dish_id: "D1", max_total: 9999 }), mcp, [U("dosa under 300")]);
     expect(mcp.calls[0]!.args.max_total).toBe(300);
     const mcp2 = new FakeMcp(() => ({ data: {} }));
     await run(llm({ dish_id: "D1", max_total: 200 }), mcp2, [U("dosa under 300")]);
-    expect(mcp2.calls[0]!.args.max_total).toBe(200);
+    expect(mcp2.calls[0]!.args.max_total).toBe(300); // a number the model made up is not the customer's budget
   });
   it("adds nothing when the customer stated no limit, and never touches searches", async () => {
     const mcp = new FakeMcp(() => ({ data: {} }));

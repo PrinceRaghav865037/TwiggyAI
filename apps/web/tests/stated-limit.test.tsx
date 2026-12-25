@@ -39,7 +39,7 @@ describe("the limit stated in chat is used when the cart is refreshed", () => {
     const cart = vi.spyOn(api, "cart").mockResolvedValue(statedCart());
     vi.spyOn(stream, "streamChat").mockImplementation(async (_m, onEvent) => {
       const events: AgentEvent[] = [
-        { type: "tool_call", id: "t1", name: "add_to_cart", input: { dish_id: "D0001", max_total: 250 } },
+        { type: "tool_call", id: "t1", name: "add_to_cart", input: { dish_id: "D0001", max_total: 250 }, stated_limit: 250 },
         { type: "tool_result", id: "t1", name: "add_to_cart", ok: true, data: statedCart() },
         { type: "text", text: "Added." },
         { type: "done", messages: [{ role: "assistant", content: [{ type: "text", text: "Added." }] }], stated_limit: 250 },

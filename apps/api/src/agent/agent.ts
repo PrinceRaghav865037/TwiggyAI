@@ -11,7 +11,8 @@ import type { AuthUser } from "../services/auth.js";
 
 export type AgentEvent =
   | { type: "text"; text: string }
-  | { type: "tool_call"; id: string; name: string; input: Record<string, unknown> }
+  // `stated_limit` is set only when CODE attached the customer's limit to this call (never a value the model made up).
+  | { type: "tool_call"; id: string; name: string; input: Record<string, unknown>; stated_limit?: number }
   | { type: "tool_result"; id: string; name: string; ok: boolean; code?: string; data: unknown; blocked?: boolean }
   | { type: "error"; code: string; message: string; retry_after_seconds?: number }
   | { type: "done"; messages: LlmMessage[]; usage: { input_tokens: number; output_tokens: number }; tool_calls: number; steps: number; stated_limit: number | null };
@@ -110,13 +111,19 @@ export async function runAgent(
       const results: ContentBlock[] = [];
       for (const use of uses) {
         toolCalls++;
-        // The customer's own limit ("under 300") is attached IN CODE so the backend enforces it even if the
-        // model forgot it. The trace shows the value actually sent.
+        // The customer's own limit ("under 300") is attached IN CODE so the backend enforces it even if the model forgot it.
+        // A max_total the MODEL supplies is never trusted as the customer's budget: it is dropped, so a number the model made
+        // up (or misread from a dish price, a time, a headcount) can neither be enforced nor remembered. With no customer limit
+        // nothing is attached, and the profile budget alone applies on the server.
+        let attached: number | undefined;
         if (use.name === "add_to_cart" || use.name === "preview_order" || use.name === "view_cart") {
-          const given = typeof use.input.max_total === "number" ? use.input.max_total : Infinity;
-          if (limit !== null) use.input = { ...use.input, max_total: Math.min(limit, given) };
+          const { max_total: _modelValue, ...rest } = use.input;
+          use.input = limit !== null ? { ...rest, max_total: limit } : rest;
+          if (limit !== null) attached = limit;
         }
-        emit({ type: "tool_call", id: use.id, name: use.name, input: use.input });
+        // `stated_limit` is the only thing the web app remembers from a tool call: it comes from the customer's words (or the
+        // validated restored limit), never from the model's arguments.
+        emit({ type: "tool_call", id: use.id, name: use.name, input: use.input, ...(attached !== undefined ? { stated_limit: attached } : {}) });
 
         // 1) in-code confirmation gate  2) MCP call (schema validation + auth + backend rules)
         const gate = checkToolCall(use.name, use.input, transcript);
