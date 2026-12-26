@@ -1,6 +1,12 @@
 # Twiggy Genie – Implementation Plan (Phase 1 output)
 
-> **Historical (Phase 1, 2026-12-21).** This is the original plan. The deployment targets changed to Supabase + Render + Netlify; see [DEPLOYMENT.md](DEPLOYMENT.md) and [../ARCHITECTURE.md](../ARCHITECTURE.md) for the current design.
+> **Historical (Phase 1, 2026-12-21).** This is the original plan, kept for the record. It was **not** updated as the project changed, so several statements below are outdated:
+>
+> * **Database:** Neon was planned; the project uses **Supabase PostgreSQL**.
+> * **Frontend hosting:** Vercel was planned; the web app is on **Netlify** (the API is on Render, as planned).
+> * **LLM:** OpenRouter or Gemini through plain `fetch` with "no vendor SDK" was planned. The Genie agent actually runs on **NVIDIA Nemotron** (`nvidia/nemotron-3.5-lightning-30b-a3b`) through the OpenAI-compatible provider, and the provider layer also has an Anthropic-compatible provider that uses the official Anthropic SDK. FreeModel and NVIDIA Kimi were tried and not used. Gemini/OpenRouter-style endpoints have been tested only offline.
+> * **"Blockers / inputs needed from you"** at the end are resolved and no longer apply (the `OPENROUTER_API_KEY` and `GEMINI_API_KEY` variables are not used).
+> * The phase list is not kept up to date. For what exists today and what is verified, see the [README](../README.md); for the current design, [DEPLOYMENT.md](DEPLOYMENT.md) and [../ARCHITECTURE.md](../ARCHITECTURE.md).
 
 
 ## Dataset facts (verified by script, not assumed)

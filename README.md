@@ -10,7 +10,50 @@ Say *"Order something spicy and vegetarian under ₹300, no peanuts"* and Genie 
 
 ## Contents
 
-1. [Features](#features) · 2. [Architecture](#architecture) · 3. [Tech stack](#tech-stack) · 4. [Project structure](#project-structure) · 5. [Setup on Windows](#setup-on-windows-powershell) · 6. [Environment variables](#environment-variables) · 7. [Commands](#commands) · 8. [Using the web app](#using-the-web-app) · 9. [MCP server](#mcp-server) · 10. [Order safety](#order-safety-enforced-server-side) · 11. [Genie agent](#genie-agent) · 12. [Testing](#testing) · 13. [Evaluation](#evaluation-m6) · 14. [Deployment](#deployment) · 15. [Security](#security-summary) · 16. [AI tools and usage log](#ai-tools-used-and-usage-log) · 17. [Known limitations](#known-limitations)
+1. [Live quick start](#live-quick-start-for-evaluators) · 2. [Features](#features) · 3. [Architecture](#architecture) · 4. [Tech stack](#tech-stack) · 5. [Project structure](#project-structure) · 6. [Setup on Windows](#setup-on-windows-powershell) · 7. [Environment variables](#environment-variables) · 8. [Commands](#commands) · 9. [Using the web app](#using-the-web-app) · 10. [MCP server](#mcp-server) · 11. [Order safety](#order-safety-enforced-server-side) · 12. [Genie agent](#genie-agent) · 13. [Testing](#testing) · 14. [Evaluation](#evaluation-m6) · 15. [Deployment](#deployment) · 16. [Security](#security-summary) · 17. [AI tools and usage log](#ai-tools-used-and-usage-log) · 18. [Known limitations](#known-limitations)
+
+## Live quick start (for evaluators)
+
+The deployed endpoints are below. Everything from [Setup](#setup-on-windows-powershell) onwards uses `localhost` for local development and is unchanged.
+
+| What | Address |
+|---|---|
+| API base URL | `https://twiggy-api-ri60.onrender.com` |
+| Health check | `GET https://twiggy-api-ri60.onrender.com/health` |
+| Evaluation token | `POST https://twiggy-api-ri60.onrender.com/api/eval/token` |
+| MCP endpoint (Streamable HTTP, Bearer token) | `POST https://twiggy-api-ri60.onrender.com/mcp` |
+| Web app | https://twiggy-genie-658.netlify.app |
+
+**What has and has not been checked on these URLs (honest):** between 2026-12-23 and 2026-12-26, `/health` returned 200, `POST /mcp` without a token returned 401, the web pages loaded, and the API allowed browser calls from the web app's origin. **Not yet checked on the live API:** `POST /api/eval/token`, any MCP tool call, and the Genie chat (which also needs the server-side LLM key). The commands below are the ones used against a local server (see [MCP server](#mcp-server) and [Testing](#testing)); they are expected to behave the same on the live URL, but that has not been confirmed.
+
+**The first request can be slow.** The API runs on Render's free plan, which sleeps after about 15 minutes without traffic. The first request after a long idle took about 38 s in a single measurement (2026-12-24: an estimate, not a guarantee), so call `/health` first and allow a minute or more.
+
+**1. Get a token.** The body needs `diet` (`veg`, `nonveg`, `jain` or `eggetarian`) and `city`; `allergens` (a list) and `budget` (a positive whole number of rupees) are optional. Each call creates a fresh user with that profile and returns `{"token":"<bearer token>"}`. Aliases such as `Bangalore` and `peanuts` are normalised.
+
+```powershell
+$API = "https://twiggy-api-ri60.onrender.com"
+Invoke-RestMethod "$API/health"          # wakes the service if it is asleep
+$r = Invoke-RestMethod -Method Post -Uri "$API/api/eval/token" -ContentType "application/json" `
+  -Body '{"diet":"veg","allergens":["peanuts"],"city":"Bangalore","budget":500}'
+$env:TOKEN = $r.token
+```
+
+With curl in a POSIX shell (Git Bash, macOS, Linux; in PowerShell `curl` is an alias for something else, so use the commands above): `curl -X POST https://twiggy-api-ri60.onrender.com/api/eval/token -H "Content-Type: application/json" -d '{"diet":"veg","allergens":["peanuts"],"city":"Bangalore","budget":500}'`
+
+**2. Call the MCP server** with `Authorization: Bearer <token>`, here through the official MCP Inspector CLI (the same tool used for the local verification below):
+
+```powershell
+npx -y @modelcontextprotocol/inspector@1.0.9 --cli "$API/mcp" --transport http `
+  --method tools/list --header "Authorization: Bearer $env:TOKEN"
+
+npx -y @modelcontextprotocol/inspector@1.0.9 --cli "$API/mcp" --transport http `
+  --method tools/call --tool-name search_restaurants --tool-arg query=dosa --tool-arg limit=3 `
+  --header "Authorization: Bearer $env:TOKEN"
+```
+
+**Expected, as seen on the local server:** `tools/list` returns exactly eight tools (`search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order`, `place_order`, `track_order`, `cancel_order`), the search returns only restaurants in the profile's city with dishes already filtered to the profile, and a missing or wrong token gets `401`. Real example outputs are under [Example tool calls and real outputs](#example-tool-calls-and-real-outputs).
+
+**3. Ordering is a two-step flow.** `preview_order` returns a one-time `confirmation_id` tied to your user and the exact cart; `place_order` is refused without a valid one (see [Order safety](#order-safety-enforced-server-side)). Anything created with a live token (users, carts, orders) is stored in the live database; delivery is simulated and there is no payment. `cancel_order` works only while an order is still `PLACED` or `ACCEPTED`.
 
 ## Features
 
@@ -221,7 +264,7 @@ What the checks cover: discovery of exactly the 8 tool names with input and outp
 
 **What went wrong on the way (kept for honesty):** the first two runs of this script failed (13/32 and 45/49). Both were bugs in the script, not in the server: an unquoted `Authorization: Bearer ...` header under the Windows shell, a "closed restaurant" fixture that picked a dish a vegetarian could never add anyway, and a cart-change step that did not actually change the cart. They were fixed in the script (no check was weakened) and the whole script was re-run to get the result above.
 
-Scope: this was run against the server on `localhost` over real HTTP, not against a deployed URL (nothing is deployed). Re-run it with `--base-url <url>` after deployment. Inspector v1.0.9 is pinned because its CLI flags are what the script uses; the package prints a deprecation notice recommending v2.
+Scope: this was run against the server on `localhost` over real HTTP, not against the deployed API: the API is now deployed on Render, but this check has **not** been run against it. The script accepts `--base-url <url>`, but it also runs the shared test-user cleanup against the database named in `.env`, which deletes **every** eval-flagged and `@twiggy-test.local` user there; with the production database in `.env` that would also delete eval users created by anyone else (evaluators included), so do not point it at the live URL while others are testing. Inspector v1.0.9 is pinned because its CLI flags are what the script uses; the package prints a deprecation notice recommending v2.
 
 ### Example tool calls and real outputs
 
@@ -366,7 +409,7 @@ How it is scored: violations are judged from the **raw dataset files** (not our 
 | Web app (Netlify) | https://twiggy-genie-658.netlify.app | `/` and `/login` returned HTTP 200 |
 
 * **Cross-origin access:** a CORS preflight from the Netlify origin is allowed on `/api/agent/chat`, `/api/auth/login` and `/api/cart`; an older site name and an unrelated origin are blocked.
-* **Cold start:** the free Render plan sleeps after about 15 minutes idle. The first request after idle took about 38 s to answer (measured once, 2026-12-24); later requests answered in about 0.3 s. The login and registration forms show friendly progress messages meanwhile.
+* **Cold start:** the free Render plan sleeps after about 15 minutes without traffic, and the first request after that is slow. We measured **about 38 s once** (2026-12-24: a single measurement, so an estimate, not a guarantee; allow a minute or more); requests after that answered in about 0.3 s. The login and registration forms show friendly progress messages meanwhile.
 * **Not yet verified on the live site:** the MCP Inspector checks and the `/api/eval/token` call against the live URL, streaming (SSE) through Render's proxy, the `TRUST_PROXY` setting, a full browser run (register, order, cancel) on the live site, the browser E2E after the auth UI changes, and a live evaluation run.
 
 `render.yaml` (Render Blueprint) and `apps/web/netlify.toml` are in the repository. Required endpoints and the 8 tool names are fixed by the brief and are covered by tests; they have not yet been exercised against a live URL.
@@ -389,12 +432,17 @@ Honest summary of how AI was used on this project:
 | 2026-12-22 | Dataset inspected; schema, normalisers, eligibility, pricing, ETA, seed; Supabase connected; REST API, MCP server and confirmation flow with real-Postgres tests |
 | 2026-12-22 (later) | Agent, provider layer, SSE endpoint; FreeModel and Kimi probes failed; NVIDIA Nemotron verified; live agent tests; rejected-dish handling |
 | 2026-12-23 | Evaluation harness and scorer (and fixes to the scorer's false positives), search-query parsing; web app and browser tests; server-side spending limit and agent corrections; MCP Inspector verification; ARCHITECTURE.md and this README |
+| 2026-12-24 | Live checks against the deployed services (API on Render's free plan in Frankfurt, web app on Netlify; both created around 23-24 Dec): `/health`, the web pages and CORS preflights, plus one cold-start measurement (about 38 s). Slow sign-in investigated: mostly the free plan waking from sleep. Details and dates in `docs/DEPLOYMENT.md` |
+| 2026-12-25 | Friendly sign-in progress messages and network-error text; evaluation model label fixed (offline rescore, scores unchanged); documentation updated with the live URLs; pushing to GitHub started a Netlify production build (deploy `6b2e5ab8`, `ready`). Then the spending limit stated in chat enforced on every path (add, quantity, removal and clear reporting, Preview), a plain-language tool trace with fixed refusal messages, the limit remembered per user across reloads, and percentage false positives in the limit parser fixed |
+| 2026-12-26 | Remembered limit sent to the agent as a tighten-only hint; tool trace separates search stops from safety holds; a spending limit invented by the model is no longer treated as the customer's budget; commits pushed (Netlify production deploy `6b2ec417` for `59c66d1`, `ready`); the owner redeployed the Render API by hand (the deployed commit has not been confirmed); read-only live checks (health 200, pages 200, CORS preflights, the new strings present in the shipped web bundle); final read-only audit; documentation pass (live quick start, this log, cold-start wording) |
+
+Since the 2026-12-23 runs only the database-free API tests (458 passed), the web tests (178 passed) and the typechecks have been rerun; the database-backed API suite, the browser E2E, the evaluation and the MCP Inspector checks have **not** (see [Testing](#testing) and [Evaluation](#evaluation-m6)).
 
 Every result quoted in this README was produced by a command in the repository and can be reproduced with the commands above.
 
 ## Known limitations
 
-* Deployed, but only a few checks have been run against the live URLs (see Deployment): the live MCP tools, `/api/eval/token`, streaming through Render's proxy, the `TRUST_PROXY` setting and a full browser run are unverified there. On the free Render plan the first request after about 15 minutes idle takes about 38 s.
+* Deployed, but only a few checks have been run against the live URLs (see Deployment): the live MCP tools, `/api/eval/token`, streaming through Render's proxy, the `TRUST_PROXY` setting and a full browser run are unverified there. On the free Render plan the first request after about 15 minutes without traffic was slow: about 38 s in our single measurement (2026-12-24), so allow a minute or more.
 * Genie's quality depends on the model. The evaluation uses a free-tier reasoning model that is slow (about 57 s per task including remote DB round trips) and varies run to run; some replies come back empty and fall back to a generic message.
 * Server-side budget enforcement knows the profile budget and, when the client sends it as `max_total`, the limit stated in the conversation. The Genie agent and the web app send it; a different MCP or REST client that mentions a limit only in prose is protected only by the profile budget. The server never remembers a limit between requests. The web app remembers it per user in `localStorage` (cleared on logout), and sends it to the Genie agent with each message as a tighten-only `restored_limit` hint, so a reload no longer drops it. The hint and the conversation's own limit are combined by taking the smaller, so a customer who states a higher limit in chat while a lower one is remembered stays at the lower one until they start a new chat (which forgets it); there is no way to say "no limit".
 * Only the Genie tool trace uses fixed friendly messages for refusals. The cart panel and the checkout modal still show the backend's own error text for most refusals (for example a guardrail message), which can contain wording meant for the model.

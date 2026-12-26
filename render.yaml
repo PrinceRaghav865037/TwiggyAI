@@ -1,13 +1,15 @@
 # Render Blueprint for the Twiggy Genie API + MCP server.
 # Nothing here is a secret: every `sync: false` variable is entered by hand in the Render dashboard.
-# Not applied yet: see docs/DEPLOYMENT.md before creating the service.
+# The twiggy-api service now exists on Render (created through the dashboard). Whether it was created from this file, and whether its
+# dashboard settings match it (for example autoDeployTrigger), has not been verified: see docs/DEPLOYMENT.md.
 services:
   - type: web
     name: twiggy-api
     runtime: node
     # Closest Render region to the Supabase project (eu-north-1, Stockholm). Every request makes several DB round trips.
     region: frankfurt
-    # "free" spins down after 15 min without traffic and takes about a minute to wake. For an always-on service pick a paid
+    # "free" spins down after about 15 min without traffic; the first request after that took about 38 s in one measurement (2026-12-24),
+    # so allow a minute or more. For an always-on service pick a paid
     # instance type from the Render dashboard (plan IDs are listed in Render's Blueprint spec) before relying on it for tests.
     plan: free
     # --include=dev: the build needs typescript and prisma (devDependencies), so do not depend on npm's NODE_ENV-based default.

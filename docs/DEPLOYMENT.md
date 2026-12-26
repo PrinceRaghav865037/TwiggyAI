@@ -34,7 +34,7 @@ Target: **Supabase** (PostgreSQL) -> **Render** (Express API + MCP server at `/m
 | `TRUST_PROXY` on Render | Render's documentation (pages read on 2026-12-23) does **not** state how many proxy hops precede the service or which `X-Forwarded-For` entry is the client. Section 5 gives an empirical test instead of a guess. |
 | `devDependencies` during Render's build | Not documented in the pages read, so the build command passes `--include=dev` explicitly. Render sets `NODE_ENV=production` at **runtime** only (per its environment-variable docs). |
 | Streaming (SSE) through Render's proxy | **Untested.** The code sends `X-Accel-Buffering: no` and `Cache-Control: no-transform`. |
-| Cold start on the free plan | **Measured once (2026-12-24): about 38 s** for the first request after a long idle; about 0.3 s afterwards. |
+| Cold start on the free plan | **Measured once (2026-12-24): about 38 s** for the first request after a long idle; about 0.3 s afterwards. One measurement, not a guarantee: allow a minute or more. |
 | Supabase reachability from Render | **Works:** a login with an unknown email returns `401` after its database lookup (not `500`), 2026-12-24. |
 
 ### Database: completed versus pending (read-only checks, 2026-12-23)
@@ -84,7 +84,7 @@ All of the above came from read-only queries against the Supabase project that `
 | Start command | `npm run start -w @twiggy/api` |
 | Health check path | `/health` |
 | Auto-deploy | `autoDeployTrigger: "off"` in `render.yaml`. **The dashboard setting is unverified**: the file only applies if the service was created from the Blueprint, so confirm it on the service's **Settings** page under **Auto-Deploy**. If it is *Off*, a push does **not** redeploy the API: see "Redeploying the API by hand" below. |
-| Plan | `free` in the file. A free service **spins down after 15 minutes without traffic and takes about a minute to wake**. For the hidden tests either use a paid always-on instance type (pick it in the dashboard; plan IDs are in Render's Blueprint spec) or warm the service just before. |
+| Plan | `free` in the file. A free service **spins down after about 15 minutes without traffic**, and the first request after that is slow: **about 38 s in our single measurement (2026-12-24)**, an estimate rather than a guarantee, so allow a minute or more. For the hidden tests either use a paid always-on instance type (pick it in the dashboard; plan IDs are in Render's Blueprint spec) or warm the service just before. |
 
 Environment variables (Render dashboard; secrets never go in Git):
 
@@ -117,7 +117,7 @@ A push to `main` always builds the web app on Netlify (verified, section 6). It 
 4. Verify (replace nothing; these are the real URLs):
    * `curl https://twiggy-api-ri60.onrender.com/health` returns 200 with `{"ok":true,"service":"twiggy-api"}`.
    * `curl -s -o /dev/null -w "%{http_code}" -X POST https://twiggy-api-ri60.onrender.com/mcp` prints `401` (no token).
-   * On the free plan the first request after a deploy or a long idle can take about 38 s (measured 2026-12-24).
+   * On the free plan the first request after a deploy or a long idle was slow: about 38 s in our single measurement (2026-12-24), so allow a minute or more.
 5. A deploy runs the build and start commands only. It runs **no** database migration.
 
 Other ways, per the same page: the Render CLI (`render deploys create`), a deploy hook URL (Settings, **Deploy Hook**; that URL is a secret, treat it like a password) and the API. To make pushes deploy on their own, set **Auto-Deploy** to *On Commit*; that changes production configuration, and if the service is managed by the Blueprint, `autoDeployTrigger` in `render.yaml` should be changed to match. The page I read does not describe how Blueprint syncing treats a dashboard change, so that interaction is unverified.
@@ -182,7 +182,7 @@ The first five rows (repository, package directory, base directory, build comman
 | API URL | https://twiggy-api-ri60.onrender.com (`/health` returned 200) | 2026-12-23, 2026-12-24 |
 | MCP URL | https://twiggy-api-ri60.onrender.com/mcp (`POST` without a token returned 401; **tool calls not verified**) | 2026-12-23 |
 | Web URL | https://twiggy-genie-658.netlify.app (`/` and `/login` returned HTTP 200; no browser flow run on it). Production deploy `6b2e5ab8` = commit `a705cb7`, state `ready`, per the Netlify API | 2026-12-24 (pages), 2026-12-26 (deploy) |
-| Cold start (free plan) | first request after long idle about 38 s, then about 0.3 s | 2026-12-24 |
+| Cold start (free plan) | first request after a long idle about 38 s in a single measurement (an estimate: allow a minute or more), then about 0.3 s | 2026-12-24 |
 | Production database | existing Supabase project (decision 2026-12-23); migration and seed already applied, see section 1 | 2026-12-23 (read-only checks) |
 | `mcp-inspector-check` against the live URL | _not run_ | |
 | Live evaluation run | _not run_ | |
