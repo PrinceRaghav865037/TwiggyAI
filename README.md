@@ -130,6 +130,8 @@ npm run db:seed                      # import the official dataset; safe to run 
 * `DIRECT_URL` = **Session pooler** (port **5432**), used only by the Prisma CLI for migrations. Prefer this to "Direct connection", which is IPv6-only on the free plan and unreachable from many home networks.
 * Replace the template's `[YOUR-PASSWORD]` **including the square brackets** with your real password, URL-encoded if it contains special characters (`@` becomes `%40`, `#` becomes `%23`).
 
+> **Before you run any test command:** `npm test`, `npm run test:e2e`, `npm run eval`, `npm run mcp:check` and the `LIVE_LLM=1` tests delete eval and test users from the database in this `.env`. Use a separate test database for them, never one that serves real users or evaluators: see the warning under [Testing](#testing).
+
 Run the two servers in separate terminals:
 
 ```powershell
@@ -196,6 +198,8 @@ LLM_MODEL=gemini-2.0-flash
 | `npm run eval` | The 40-intent evaluation (needs an LLM key) |
 | `npm run mcp:check` | MCP Inspector verification against a running server |
 | `npm run build` | Build shared + API (`prisma generate`, `tsc`) |
+
+> **Warning:** `npm test`, `npm run test:e2e`, `npm run eval` (a normal run) and `npm run mcp:check` delete eval and test users, and their orders, from the database in `.env`. Run them only against an isolated test database: see the warning under [Testing](#testing).
 
 ## Using the web app
 
@@ -264,7 +268,7 @@ What the checks cover: discovery of exactly the 8 tool names with input and outp
 
 **What went wrong on the way (kept for honesty):** the first two runs of this script failed (13/32 and 45/49). Both were bugs in the script, not in the server: an unquoted `Authorization: Bearer ...` header under the Windows shell, a "closed restaurant" fixture that picked a dish a vegetarian could never add anyway, and a cart-change step that did not actually change the cart. They were fixed in the script (no check was weakened) and the whole script was re-run to get the result above.
 
-Scope: this was run against the server on `localhost` over real HTTP, not against the deployed API: the API is now deployed on Render, but this check has **not** been run against it. The script accepts `--base-url <url>`, but it also runs the shared test-user cleanup against the database named in `.env`, which deletes **every** eval-flagged and `@twiggy-test.local` user there; with the production database in `.env` that would also delete eval users created by anyone else (evaluators included), so do not point it at the live URL while others are testing. Inspector v1.0.9 is pinned because its CLI flags are what the script uses; the package prints a deprecation notice recommending v2.
+Scope: this was run against the server on `localhost` over real HTTP, not against the deployed API: the API is now deployed on Render, but this check has **not** been run against it. The script accepts `--base-url <url>`, but it also runs the shared test-user cleanup against the database named in `.env`, which deletes **every** eval-flagged and `@twiggy-test.local` user there; with the production database in `.env` that would also delete eval users created by anyone else (evaluators included), so do not point it at the live URL while others are testing. See also the warning under [Testing](#testing). Inspector v1.0.9 is pinned because its CLI flags are what the script uses; the package prints a deprecation notice recommending v2.
 
 ### Example tool calls and real outputs
 
@@ -337,6 +341,37 @@ Before streaming starts: `400` invalid body, `401` no or invalid token, `503` LL
 Privacy: the agent sends the signed-in user's diet, allergens and city, and restaurant/menu data, to the configured LLM provider.
 
 ## Testing
+
+> **WARNING: never run these commands against the production database.** They read `DATABASE_URL` from the root `.env` and, as part of their cleanup, **delete every eval-flagged user and every `@twiggy-test.local` user in that database, together with their orders** (and, by cascade, those users' tokens, carts, confirmations and addresses):
+>
+> * `npm test` (the integration tests, and the opt-in `LIVE_LLM=1` agent tests in `apps/api/tests/live`)
+> * `npm run test:e2e` (it cleans up at global **setup** as well as at teardown, so it deletes before the first test runs; the `LIVE_LLM=1` browser test is the same)
+> * `npm run eval` (a normal run; `--rescore` uses no database, and `--base-url <url>` runs no cleanup, so the eval users it creates on that server stay there)
+> * `npm run mcp:check`
+>
+> They also **create** users, carts and orders in that database first. Users made through `POST /api/eval/token` are eval users, so if your `.env` points at the database the deployed API uses, running any of these during the evaluation window deletes the users evaluators created, and their tokens stop working (401).
+>
+> **Use a separate, isolated test database for these commands** (a second free Supabase project, a Neon database or a local PostgreSQL), never the one the deployed API uses:
+>
+> 1. Create the test database and put its URLs in the `.env` of the working copy you test in. Keep the production URLs out of that file.
+> 2. Create its tables and data with `npm run db:deploy` and `npm run db:seed` (not `db:migrate`: that is `prisma migrate dev`, a development command).
+> 3. Before every one of the commands above, print the hosts they will use, password masked, and check that they are the **test** database:
+>
+>    ```powershell
+>    Select-String -Path .env -Pattern '^(DATABASE_URL|DIRECT_URL)=' | ForEach-Object { $_.Line -replace ':[^:@/]*@', ':****@' }
+>    ```
+>
+> Setting `DATABASE_URL` **and** `DIRECT_URL` in the shell also works, because a variable that is already set is not overridden by `.env` (checked offline on Node 22.14 for `node --env-file`, `process.loadEnvFile` and `tsx --env-file`; the Prisma CLI config loads `.env` the same way). Set **both**, to the test database (the same URL twice if it has no separate migration URL): the CLI prefers `DIRECT_URL`, so an unset one would be filled in from `.env`. The setting lasts only for that terminal, so the separate `.env` above is safer.
+>
+> In PowerShell, for the current terminal only (placeholders: use your test database's own URLs):
+>
+> ```powershell
+> $env:DATABASE_URL = "postgresql://<user>:<password>@<test-host>:<port>/<database>"
+> $env:DIRECT_URL   = "postgresql://<user>:<password>@<test-host>:<port>/<database>"   # the same URL if there is no separate migration URL
+> $env:DATABASE_URL, $env:DIRECT_URL | ForEach-Object { $_ -replace ':[^:@/]*@', ':****@' }   # check both are the TEST database
+> ```
+>
+> **Safe without a database:** `npm run test:web`, `npm run typecheck` and `npm run eval -- --rescore` (offline).
 
 ```powershell
 npm test                    # API: unit + real-PostgreSQL integration (needs DATABASE_URL; ~15 min on a remote DB)

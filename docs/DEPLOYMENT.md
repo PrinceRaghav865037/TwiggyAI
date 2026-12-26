@@ -4,6 +4,11 @@ Target: **Supabase** (PostgreSQL) -> **Render** (Express API + MCP server at `/m
 
 **Status (2026-12-25): the API is deployed on Render (https://twiggy-api-ri60.onrender.com) and the web app on Netlify (https://twiggy-genie-658.netlify.app), against the existing Supabase project. No production migration was run by this guide.** Only the checks marked done below have been run against the live URLs. Checkboxes stay unchecked until the step has really been done and verified, and the README must not claim more than section 7 records.
 
+> **WARNING: do not run the repository's database-backed commands against the production database.**
+> `npm run mcp:check`, `npm test`, `npm run test:e2e`, `npm run eval` (a normal run) and the `LIVE_LLM=1` tests read `DATABASE_URL` from the root `.env` and, in their cleanup, delete **every eval-flagged user and every `@twiggy-test.local` user in that database, together with their orders** (their tokens, carts, confirmations and addresses go with them). Users that evaluators create through `POST /api/eval/token` are eval users: if the deployed API shares that database, running any of these deletes their data mid-run and their tokens start returning 401. The commands also create test users, carts and orders there first.
+>
+> Use a separate, isolated test database for them (a second free Supabase project, a Neon database or a local PostgreSQL). The steps, a command that prints the host a run will use (password masked), the shell-variable alternative and the commands that are safe without a database are in [the README's Testing section](../README.md#testing). If your `.env` points at the database the deployed API uses, change it (or override both URLs in the shell) before any test run.
+
 ## Decisions (made by the project owner, 2026-12-23)
 
 | Decision | Value |
@@ -129,10 +134,10 @@ Other ways, per the same page: the Render CLI (`render deploys create`), a deplo
 - [x] `curl $API/health` returns 200 (verified 2026-12-23 and 2026-12-24; the response body was not recorded here, the expected body is `{"ok":true,"service":"twiggy-api"}`)
 - [x] `curl -i -X POST $API/mcp` returns `401` (verified 2026-12-23; the `WWW-Authenticate` header was not inspected live, it is covered by the local tests)
 - [x] CORS preflight from `https://twiggy-genie-658.netlify.app` on `/api/agent/chat`, `/api/auth/login` and `/api/cart` returns 204 with the exact `access-control-allow-origin`; the old origin `https://twiggy-genie.netlify.app` and `https://evil.example.com` get none (verified by `curl` OPTIONS requests, 2026-12-23)
-- [ ] `curl -X POST $API/api/eval/token -H "content-type: application/json" -d '{"diet":"veg","allergens":["peanuts"],"city":"Bangalore","budget":500}'` returns `{"token":"..."}`
-- [ ] `npx tsx --env-file=.env scripts/mcp-inspector-check.mts --base-url $API` (all 50 checks; needs `DATABASE_URL` locally because it removes its test users)
+- [ ] `curl -X POST $API/api/eval/token -H "content-type: application/json" -d '{"diet":"veg","allergens":["peanuts"],"city":"Bangalore","budget":500}'` returns `{"token":"..."}` (this creates one eval user in the production database; do not remove it with the test cleanup, see the warning at the top)
+- [ ] **Not to be run against production:** `npx tsx --env-file=.env scripts/mcp-inspector-check.mts --base-url $API`. The script creates its two users through `POST /api/eval/token` on the server it is pointed at, then removes users with the shared cleanup against the database named in `.env`, which deletes **every** eval and test user there, evaluators' included. If `.env` points at a different database, the users it created on the live server are never removed. To check the live MCP endpoint, make the two calls in the README's [Live quick start](../README.md#live-quick-start-for-evaluators) (`tools/list` and one `search_restaurants`): that leaves one eval user in the production database and runs no cleanup. Run the full 50 checks only against a server **and** a `.env` that both use an isolated test database.
 - [ ] SSE through Render's proxy: `curl -N -X POST $API/api/agent/chat -H "Authorization: Bearer <token>" -H "content-type: application/json" -d '{"messages":[{"role":"user","content":"hello"}]}'` must print `event:` lines **as they happen**, not all at the end.
-- [ ] `npx tsx --env-file=.env scripts/eval.mts --base-url $API --update-readme` (real deployed numbers; takes a long time)
+- [ ] `npx tsx --env-file=.env scripts/eval.mts --base-url $API --update-readme` (real deployed numbers; takes a long time; it creates one eval user per intent in the production database and, with `--base-url`, runs no cleanup, so they stay there; chat requests are limited to 30 per minute per client address)
 - [ ] Render logs show no secrets and no stack traces for normal requests.
 
 ### Deciding `TRUST_PROXY` (do not assume)
